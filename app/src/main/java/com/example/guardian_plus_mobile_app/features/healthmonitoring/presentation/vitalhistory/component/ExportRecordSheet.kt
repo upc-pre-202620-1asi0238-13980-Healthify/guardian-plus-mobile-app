@@ -58,9 +58,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
+// Listed from the shortest period to the longest, the order the options are shown in
 private enum class ExportPeriod {
-    LAST_30_DAYS,
     LAST_7_DAYS,
+    LAST_30_DAYS,
     CUSTOM
 }
 
@@ -107,7 +108,7 @@ fun ExportRecordForm(
     onClose: () -> Unit
 ) {
     // What is being picked is purely visual until "Generar", so it lives here; dates as ISO text to be saveable
-    var period by rememberSaveable { mutableStateOf(ExportPeriod.LAST_30_DAYS) }
+    var period by rememberSaveable { mutableStateOf(ExportPeriod.LAST_7_DAYS) }
     var customStart by rememberSaveable { mutableStateOf<String?>(null) }
     var customEnd by rememberSaveable { mutableStateOf<String?>(null) }
     var metricNames by rememberSaveable { mutableStateOf(displayedVitalTypes.map { it.name }) }
@@ -116,8 +117,8 @@ fun ExportRecordForm(
     val metrics = displayedVitalTypes.filter { it.name in metricNames }.toSet()
     val custom = if (customStart != null && customEnd != null) ExportRange(LocalDate.parse(customStart), LocalDate.parse(customEnd)) else null
     val ranges = mapOf(
-        ExportPeriod.LAST_30_DAYS to ExportRange(today.minusDays(29), today),
         ExportPeriod.LAST_7_DAYS to ExportRange(today.minusDays(6), today),
+        ExportPeriod.LAST_30_DAYS to ExportRange(today.minusDays(29), today),
         ExportPeriod.CUSTOM to custom
     )
     val selectedRange = ranges[period]
@@ -149,18 +150,18 @@ fun ExportRecordForm(
 
         SheetSectionLabel(text = stringResource(R.string.export_period), modifier = Modifier.padding(top = 16.dp))
         PeriodOption(
-            title = stringResource(R.string.export_last_30_days),
-            range = ranges.getValue(ExportPeriod.LAST_30_DAYS),
-            isEmpty = ranges.getValue(ExportPeriod.LAST_30_DAYS) in emptyRanges,
-            selected = period == ExportPeriod.LAST_30_DAYS,
-            onClick = { period = ExportPeriod.LAST_30_DAYS }
-        )
-        PeriodOption(
             title = stringResource(R.string.export_last_7_days),
             range = ranges.getValue(ExportPeriod.LAST_7_DAYS),
             isEmpty = ranges.getValue(ExportPeriod.LAST_7_DAYS) in emptyRanges,
             selected = period == ExportPeriod.LAST_7_DAYS,
             onClick = { period = ExportPeriod.LAST_7_DAYS }
+        )
+        PeriodOption(
+            title = stringResource(R.string.export_last_30_days),
+            range = ranges.getValue(ExportPeriod.LAST_30_DAYS),
+            isEmpty = ranges.getValue(ExportPeriod.LAST_30_DAYS) in emptyRanges,
+            selected = period == ExportPeriod.LAST_30_DAYS,
+            onClick = { period = ExportPeriod.LAST_30_DAYS }
         )
         // Picking "Personalizado" always asks for the dates, so a previous range can be changed
         PeriodOption(
