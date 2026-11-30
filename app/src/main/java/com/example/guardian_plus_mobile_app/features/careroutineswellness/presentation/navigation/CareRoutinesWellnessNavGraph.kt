@@ -15,6 +15,10 @@ import com.example.guardian_plus_mobile_app.features.careroutineswellness.presen
 import com.example.guardian_plus_mobile_app.features.careroutineswellness.presentation.routines.RoutinesScreen
 import com.example.guardian_plus_mobile_app.features.careroutineswellness.presentation.sleep.SleepScreen
 import com.example.guardian_plus_mobile_app.features.careroutineswellness.presentation.stock.StockScreen
+import com.example.guardian_plus_mobile_app.features.profile.presentation.navigation.MyPlanRoute
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanEntitlements
+import com.example.guardian_plus_mobile_app.features.subscriptions.presentation.gate.PlanGate
+import com.example.guardian_plus_mobile_app.features.subscriptions.presentation.gate.entitlementState
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -55,6 +59,8 @@ fun NavGraphBuilder.careRoutinesWellnessNavGraph(navController: NavController) {
         navController.previousBackStackEntry?.savedStateHandle?.set(ROUTINE_RESULT_MESSAGE_KEY, message)
         navController.popBackStack()
     }
+    // Reminders (medication, appointments) are in every plan; adherence, stock and wellness tracking are not
+    val openMyPlan: () -> Unit = { navController.navigate(MyPlanRoute) { launchSingleTop = true } }
 
     composable<RoutinesRoute> {
         RoutinesScreen(
@@ -65,7 +71,11 @@ fun NavGraphBuilder.careRoutinesWellnessNavGraph(navController: NavController) {
     }
 
     composable<MedicationRoute> {
-        MedicationScreen(onBackClick = back, onAddDoseClick = { navController.navigate(MedicationFormRoute) })
+        MedicationScreen(
+            onBackClick = back,
+            onAddDoseClick = { navController.navigate(MedicationFormRoute) },
+            showAdherence = entitlementState().allows(PlanEntitlements.TREATMENT_ADHERENCE)
+        )
     }
 
     composable<MedicationFormRoute> {
@@ -80,15 +90,35 @@ fun NavGraphBuilder.careRoutinesWellnessNavGraph(navController: NavController) {
         AppointmentFormScreen(onBackClick = back, onSaved = backWithMessage)
     }
 
-    composable<ActivityRoute> { ActivityScreen(onBackClick = back) }
+    composable<ActivityRoute> {
+        PlanGate(PlanEntitlements.SLEEP_ACTIVITY_MONITORING, onUpgrade = openMyPlan, onBack = back) {
+            ActivityScreen(onBackClick = back)
+        }
+    }
 
-    composable<HydrationRoute> { HydrationScreen(onBackClick = back) }
+    composable<HydrationRoute> {
+        PlanGate(PlanEntitlements.SLEEP_ACTIVITY_MONITORING, onUpgrade = openMyPlan, onBack = back) {
+            HydrationScreen(onBackClick = back)
+        }
+    }
 
-    composable<SleepRoute> { SleepScreen(onBackClick = back) }
+    composable<SleepRoute> {
+        PlanGate(PlanEntitlements.SLEEP_ACTIVITY_MONITORING, onUpgrade = openMyPlan, onBack = back) {
+            SleepScreen(onBackClick = back)
+        }
+    }
 
-    composable<InactivityRoute> { InactivityScreen(onBackClick = back) }
+    composable<InactivityRoute> {
+        PlanGate(PlanEntitlements.SLEEP_ACTIVITY_MONITORING, onUpgrade = openMyPlan, onBack = back) {
+            InactivityScreen(onBackClick = back)
+        }
+    }
 
-    composable<StockRoute> { StockScreen(onBackClick = back) }
+    composable<StockRoute> {
+        PlanGate(PlanEntitlements.TREATMENT_ADHERENCE, onUpgrade = openMyPlan, onBack = back) {
+            StockScreen(onBackClick = back)
+        }
+    }
 }
 
 private fun RoutineCategory.route(): Any = when (this) {
