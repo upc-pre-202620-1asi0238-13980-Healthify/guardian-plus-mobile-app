@@ -45,6 +45,11 @@ android {
             "556610755211-sjdc401n0439d2psvngt2d7bqenmg97g.apps.googleusercontent.com"
         )
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
+
+        // Stripe publishable key (pk_test_... or pk_live_...). It is not a secret, but each developer sets
+        // stripe.publishable.key in local.properties so test and live keys never get mixed up in the repository
+        val stripePublishableKey = localProperties.getProperty("stripe.publishable.key", "")
+        buildConfigField("String", "STRIPE_PUBLISHABLE_KEY", "\"$stripePublishableKey\"")
     }
 
     buildTypes {
@@ -105,6 +110,9 @@ dependencies {
     // Firebase Cloud Messaging (push notifications)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+
+    // Stripe PaymentSheet
+    implementation(libs.stripe.android)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
