@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.guardian_plus_mobile_app.features.auth.application.GetCurrentSessionUseCase
 import com.example.guardian_plus_mobile_app.features.auth.application.LogoutUseCase
+import com.example.guardian_plus_mobile_app.features.auth.domain.UserAccountNotFoundException
 import com.example.guardian_plus_mobile_app.features.profile.application.CareContextLoad
 import com.example.guardian_plus_mobile_app.features.profile.application.LoadCareContextUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -65,8 +66,9 @@ class SessionStartViewModel @Inject constructor(
                     _uiState.update { SessionStartUiState.Done(next) }
                 }
                 .onFailure { e ->
-                    // A token the platform rejected is dropped on the way back: there is no session to load anymore
-                    if (getCurrentSession() == null) {
+                    // A token the platform rejected is dropped on the way back, and one whose account is gone is
+                    // useless: either way there is no session to load anymore
+                    if (e is UserAccountNotFoundException || getCurrentSession() == null) {
                         logout()
                         _uiState.update { SessionStartUiState.Done(SessionStartDestination.Login) }
                     } else {
