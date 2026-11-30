@@ -8,4 +8,11 @@ data class Subscription(
     val currentPeriodStart: String?,
     val currentPeriodEnd: String?,
     val cancelAtPeriodEnd: Boolean
-)
+) {
+    val isActive: Boolean get() = status == "ACTIVE"
+
+    val isPending: Boolean get() = status == "PENDING"
+
+    val canRequestRenewal: Boolean
+        get() = isActive && !cancelAtPeriodEnd && currentPeriodEnd != null
+}
