@@ -28,10 +28,12 @@ import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentati
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.livevitals.LiveVitalsScreen
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.livevitals.LiveVitalsViewModel
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.vitalhistory.VitalHistoryScreen
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanEntitlements
+import com.example.guardian_plus_mobile_app.features.subscriptions.presentation.gate.PlanGate
 
 /** Health tab of the bottom bar: shared header, the "Ahora · Historial" tabs and the search bar over both. */
 @Composable
-fun HealthScreen(modifier: Modifier = Modifier) {
+fun HealthScreen(modifier: Modifier = Modifier, onUpgradeClick: () -> Unit = {}) {
     // Same instance that LiveVitalsScreen uses, since both live in this navigation entry
     val liveVitalsViewModel: LiveVitalsViewModel = hiltViewModel()
     val liveState by liveVitalsViewModel.uiState.collectAsStateWithLifecycle()
@@ -52,7 +54,10 @@ fun HealthScreen(modifier: Modifier = Modifier) {
     ) {
         when (selectedTab) {
             HealthTab.NOW -> LiveVitalsScreen(viewModel = liveVitalsViewModel, filter = filter)
-            HealthTab.HISTORY -> VitalHistoryScreen(filter = filter)
+            // The history, its weekly report and the export are part of "Cuidado Pro"
+            HealthTab.HISTORY -> PlanGate(entitlement = PlanEntitlements.VITAL_SIGNS_HISTORY, onUpgrade = onUpgradeClick) {
+                VitalHistoryScreen(filter = filter)
+            }
         }
     }
 
