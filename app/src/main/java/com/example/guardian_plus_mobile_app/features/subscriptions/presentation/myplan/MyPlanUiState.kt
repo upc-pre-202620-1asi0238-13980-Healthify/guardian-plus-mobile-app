@@ -9,9 +9,35 @@ data class MyPlanUiState(
     val billingCycle: String = "",
     val automaticRenewal: Boolean = false,
     val hasSubscription: Boolean = false,
+    val plans: List<PlanOptionUi> = emptyList(),
+    val canRenew: Boolean = false,
+    val canCancel: Boolean = false,
     val isLoading: Boolean = false,
     val isCancelling: Boolean = false,
-    val cancellationMessage: String? = null,
-    val cancellationError: String? = null,
+    val isProcessing: Boolean = false,
+    val isAwaitingConfirmation: Boolean = false,
+    val paymentRequest: PaymentSheetRequest? = null,
+    val actionMessage: String? = null,
+    val actionError: String? = null,
     val errorMessage: String? = null
 )
+
+data class PlanOptionUi(
+    val id: String,
+    val name: String,
+    val priceLabel: String,
+    val isCurrent: Boolean,
+    /** Button text, or null when this plan cannot be chosen right now. */
+    val actionLabel: String?
+)
+
+/** Asks the screen to open the Stripe PaymentSheet for this PaymentIntent. */
+data class PaymentSheetRequest(
+    val clientSecret: String
+)
+
+sealed interface PaymentSheetOutcome {
+    data object Completed : PaymentSheetOutcome
+    data object Canceled : PaymentSheetOutcome
+    data class Failed(val message: String?) : PaymentSheetOutcome
+}

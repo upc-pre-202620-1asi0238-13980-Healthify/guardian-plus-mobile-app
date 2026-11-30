@@ -2,8 +2,12 @@ package com.example.guardian_plus_mobile_app.features.subscriptions.infrastructu
 
 import com.example.guardian_plus_mobile_app.core.network.apiCall
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Entitlement
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PaymentInitiation
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Plan
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Subscription
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.repositories.SubscriptionRepository
+import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.ChangeSubscriptionPlanDto
+import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.RequestSubscriptionDto
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.services.SubscriptionService
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.toDomain
 import javax.inject.Inject
@@ -11,6 +15,17 @@ import javax.inject.Inject
 class SubscriptionRepositoryImpl @Inject constructor(
     private val service: SubscriptionService
 ) : SubscriptionRepository {
+
+    override suspend fun findPlans(): Result<List<Plan>> =
+        apiCall(
+            request = {
+                service.getPlans()
+            }
+        ) { plans ->
+            plans.map {
+                it.toDomain()
+            }
+        }
 
     override suspend fun findCurrentSubscription(
         subscriberId: String
@@ -36,6 +51,60 @@ class SubscriptionRepositoryImpl @Inject constructor(
             response.entitlements.map {
                 it.toDomain()
             }
+        }
+
+    override suspend fun requestSubscription(
+        subscriberId: String,
+        planId: String
+    ): Result<Subscription> =
+        apiCall(
+            request = {
+                service.requestSubscription(
+                    RequestSubscriptionDto(
+                        subscriberId = subscriberId,
+                        planId = planId
+                    )
+                )
+            }
+        ) {
+            it.toDomain()
+        }
+
+    override suspend fun initiateActivationPayment(
+        subscriptionId: String
+    ): Result<PaymentInitiation> =
+        apiCall(
+            request = {
+                service.initiateActivationPayment(subscriptionId)
+            }
+        ) {
+            it.toDomain()
+        }
+
+    override suspend fun initiateRenewalPayment(
+        subscriptionId: String
+    ): Result<PaymentInitiation> =
+        apiCall(
+            request = {
+                service.initiateRenewalPayment(subscriptionId)
+            }
+        ) {
+            it.toDomain()
+        }
+
+    override suspend fun changePlan(
+        subscriptionId: String,
+        newPlanId: String
+    ): Result<Subscription> =
+        apiCall(
+            request = {
+                service.changePlan(
+                    subscriptionId,
+                    ChangeSubscriptionPlanDto(newPlanId)
+                )
+            }
+        ) {
+            it.toDomain()
         }
 
     override suspend fun requestCancellation(
