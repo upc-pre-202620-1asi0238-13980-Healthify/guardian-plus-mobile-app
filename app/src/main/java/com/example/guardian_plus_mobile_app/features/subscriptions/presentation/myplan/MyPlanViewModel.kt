@@ -3,6 +3,7 @@ package com.example.guardian_plus_mobile_app.features.subscriptions.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.guardian_plus_mobile_app.features.auth.application.GetCurrentSessionUseCase
+import com.example.guardian_plus_mobile_app.features.subscriptions.application.EntitlementStore
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Entitlement
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PaymentInitiation
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Plan
@@ -28,7 +29,8 @@ import kotlinx.coroutines.launch
 class MyPlanViewModel @Inject constructor(
     private val subscriptionRepository: SubscriptionRepository,
     private val getCurrentSessionUseCase: GetCurrentSessionUseCase,
-    private val stripeConfiguration: StripeConfiguration
+    private val stripeConfiguration: StripeConfiguration,
+    private val entitlementStore: EntitlementStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -218,6 +220,7 @@ class MyPlanViewModel @Inject constructor(
                 .onSuccess { cancelled ->
 
                     refresh()
+                    entitlementStore.refresh()
 
                     _uiState.update {
                         it.copy(
@@ -418,6 +421,8 @@ class MyPlanViewModel @Inject constructor(
 
     private fun finish(message: String) {
         pendingConfirmation = null
+        // A payment or a plan change may have unlocked (or locked) features in the rest of the app
+        entitlementStore.refresh()
 
         _uiState.update {
             it.copy(

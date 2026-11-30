@@ -6,6 +6,7 @@ import com.example.guardian_plus_mobile_app.features.auth.application.GetCurrent
 import com.example.guardian_plus_mobile_app.features.auth.application.LogoutUseCase
 import com.example.guardian_plus_mobile_app.features.profile.application.CareContextLoad
 import com.example.guardian_plus_mobile_app.features.profile.application.LoadCareContextUseCase
+import com.example.guardian_plus_mobile_app.features.subscriptions.application.EntitlementStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +42,8 @@ sealed interface SessionStartDestination {
 class SessionStartViewModel @Inject constructor(
     private val loadCareContext: LoadCareContextUseCase,
     private val getCurrentSession: GetCurrentSessionUseCase,
-    private val logout: LogoutUseCase
+    private val logout: LogoutUseCase,
+    private val entitlementStore: EntitlementStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<SessionStartUiState>(SessionStartUiState.Loading)
@@ -56,6 +58,8 @@ class SessionStartViewModel @Inject constructor(
             _uiState.update { SessionStartUiState.Loading }
             loadCareContext()
                 .onSuccess { load ->
+                    // Which features the plan includes, read once the account is known
+                    entitlementStore.refresh()
                     val next = when (load) {
                         is CareContextLoad.Ready -> SessionStartDestination.Home
                         is CareContextLoad.OnboardingRequired -> SessionStartDestination.Onboarding(
