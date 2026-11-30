@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,33 +32,73 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.guardian_plus_mobile_app.BuildConfig
+import com.stripe.android.PaymentConfiguration
+import com.stripe.android.paymentsheet.PaymentSheet
+import com.stripe.android.paymentsheet.PaymentSheetResult
 
 
 @Composable
 fun MyPlanScreen(
     modifier: Modifier = Modifier,
     onBackClick: () -> Unit,
-    onViewPlansClick: () -> Unit = {},
     onManageSubscriptionClick: () -> Unit = {},
     viewModel: MyPlanViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+
+    val paymentSheet = remember {
+        PaymentSheet.Builder { result ->
+            viewModel.onPaymentSheetResult(
+                when (result) {
+                    is PaymentSheetResult.Completed -> PaymentSheetOutcome.Completed
+                    is PaymentSheetResult.Canceled -> PaymentSheetOutcome.Canceled
+                    is PaymentSheetResult.Failed -> PaymentSheetOutcome.Failed(result.error.localizedMessage)
+                }
+            )
+        }
+    }.build()
+
+    LaunchedEffect(uiState.paymentRequest) {
+        val request = uiState.paymentRequest ?: return@LaunchedEffect
+
+        PaymentConfiguration.init(context, BuildConfig.STRIPE_PUBLISHABLE_KEY)
+
+        paymentSheet.presentWithPaymentIntent(
+            request.clientSecret,
+            PaymentSheet.Configuration.Builder("Guardian+")
+                .defaultBillingDetails(
+                    PaymentSheet.BillingDetails(
+                        address = PaymentSheet.Address(country = "PE")
+                    )
+                )
+                .allowsDelayedPaymentMethods(false)
+                .build()
+        )
+
+        viewModel.onPaymentSheetPresented()
+    }
 
     MyPlanContent(
         modifier = modifier,
         uiState = uiState,
         onBackClick = onBackClick,
-        onViewPlansClick = onViewPlansClick,
         onManageSubscriptionClick = onManageSubscriptionClick,
-        onCancelSubscriptionClick = viewModel::requestCancellation
+        onCancelSubscriptionClick = viewModel::requestCancellation,
+        onSelectPlan = viewModel::selectPlan,
+        onRenewClick = viewModel::renew
     )
 }
 
@@ -67,10 +108,16 @@ private fun MyPlanContent(
     modifier: Modifier = Modifier,
     uiState: MyPlanUiState,
     onBackClick: () -> Unit,
-    onViewPlansClick: () -> Unit,
     onManageSubscriptionClick: () -> Unit,
-    onCancelSubscriptionClick: () -> Unit
+    onCancelSubscriptionClick: () -> Unit,
+    onSelectPlan: (String) -> Unit,
+    onRenewClick: () -> Unit
 ) {
+    val isBusy =
+        uiState.isProcessing ||
+                uiState.isAwaitingConfirmation ||
+                uiState.isCancelling
+
     Surface(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -107,10 +154,14 @@ private fun MyPlanContent(
 
                 !uiState.hasSubscription -> {
                     item {
-                        NoSubscriptionContent(
-                            onViewPlansClick = onViewPlansClick
-                        )
+                        NoSubscriptionContent()
                     }
+
+                    paymentItems(
+                        uiState = uiState,
+                        isBusy = isBusy,
+                        onSelectPlan = onSelectPlan
+                    )
                 }
 
                 else -> {
@@ -156,24 +207,27 @@ private fun MyPlanContent(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
 
-                            Button(
-                                onClick = onViewPlansClick,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor =
-                                        MaterialTheme.colorScheme.primary,
-                                    contentColor =
-                                        MaterialTheme.colorScheme.onPrimary
-                                )
-                            ) {
-                                Text(
-                                    text = "Ver otros planes",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            if (uiState.canRenew) {
+                                Button(
+                                    onClick = onRenewClick,
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor =
+                                            MaterialTheme.colorScheme.primary,
+                                        contentColor =
+                                            MaterialTheme.colorScheme.onPrimary
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Renovar ahora",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
 
                             OutlinedButton(
@@ -197,36 +251,23 @@ private fun MyPlanContent(
                         }
                     }
 
+                    paymentItems(
+                        uiState = uiState,
+                        isBusy = isBusy,
+                        onSelectPlan = onSelectPlan
+                    )
+
                     item {
                         InformationCard(
                             text = "Los beneficios disponibles dependen del plan activo y pueden actualizarse cuando cambies de suscripción."
                         )
                     }
 
-                    if (
-                        uiState.statusLabel == "Activo" ||
-                        uiState.statusLabel == "Pendiente"
-                    ) {
+                    if (uiState.canCancel) {
                         item {
                             CancelSubscriptionButton(
                                 isLoading = uiState.isCancelling,
                                 onClick = onCancelSubscriptionClick
-                            )
-                        }
-                    }
-
-                    uiState.cancellationMessage?.let { message ->
-                        item {
-                            SuccessMessageCard(
-                                message = message
-                            )
-                        }
-                    }
-
-                    uiState.cancellationError?.let { message ->
-                        item {
-                            ErrorCard(
-                                message = message
                             )
                         }
                     }
@@ -236,6 +277,167 @@ private fun MyPlanContent(
             item {
                 Spacer(modifier = Modifier.height(28.dp))
             }
+        }
+    }
+}
+
+
+/** Plans to choose from, payment progress and the result of the last action. */
+private fun LazyListScope.paymentItems(
+    uiState: MyPlanUiState,
+    isBusy: Boolean,
+    onSelectPlan: (String) -> Unit
+) {
+    if (uiState.plans.isNotEmpty()) {
+        item {
+            SectionTitle(
+                text = "PLANES DISPONIBLES"
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                uiState.plans.forEach { plan ->
+                    PlanOptionCard(
+                        plan = plan,
+                        enabled = !isBusy,
+                        onSelect = { onSelectPlan(plan.id) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (uiState.isProcessing || uiState.isAwaitingConfirmation) {
+        item {
+            ProcessingCard(
+                text =
+                    if (uiState.isAwaitingConfirmation) {
+                        "Confirmando tu pago con Guardian+..."
+                    } else {
+                        "Procesando..."
+                    }
+            )
+        }
+    }
+
+    uiState.actionMessage?.let { message ->
+        if (!uiState.isAwaitingConfirmation) {
+            item {
+                SuccessMessageCard(
+                    message = message
+                )
+            }
+        }
+    }
+
+    uiState.actionError?.let { message ->
+        item {
+            ErrorCard(
+                message = message
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun PlanOptionCard(
+    plan: PlanOptionUi,
+    enabled: Boolean,
+    onSelect: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (plan.isCurrent) 2.dp else 1.dp,
+            color =
+                if (plan.isCurrent) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                }
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+
+            Column(
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = plan.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text =
+                        if (plan.isCurrent) {
+                            "${plan.priceLabel} · Plan actual"
+                        } else {
+                            plan.priceLabel
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            plan.actionLabel?.let { label ->
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Button(
+                    onClick = onSelect,
+                    enabled = enabled,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ProcessingCard(
+    text: String
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -717,9 +919,7 @@ private fun LoadingContent() {
 
 
 @Composable
-private fun NoSubscriptionContent(
-    onViewPlansClick: () -> Unit
-) {
+private fun NoSubscriptionContent() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -755,24 +955,6 @@ private fun NoSubscriptionContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Button(
-            onClick = onViewPlansClick,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary
-            )
-        ) {
-            Text(
-                text = "Ver planes disponibles",
-                fontWeight = FontWeight.SemiBold
-            )
         }
     }
 }
@@ -818,9 +1000,10 @@ private fun MyPlanLoadedPreview() {
                 isLoading = false
             ),
             onBackClick = {},
-            onViewPlansClick = {},
             onManageSubscriptionClick = {},
-            onCancelSubscriptionClick = {}
+            onCancelSubscriptionClick = {},
+            onSelectPlan = {},
+            onRenewClick = {}
         )
     }
 }
@@ -839,9 +1022,10 @@ private fun MyPlanWithoutSubscriptionPreview() {
                 isLoading = false
             ),
             onBackClick = {},
-            onViewPlansClick = {},
             onManageSubscriptionClick = {},
-            onCancelSubscriptionClick = {}
+            onCancelSubscriptionClick = {},
+            onSelectPlan = {},
+            onRenewClick = {}
         )
     }
 }

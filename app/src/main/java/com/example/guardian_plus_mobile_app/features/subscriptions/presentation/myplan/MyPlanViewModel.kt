@@ -3,21 +3,32 @@ package com.example.guardian_plus_mobile_app.features.subscriptions.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.guardian_plus_mobile_app.features.auth.application.GetCurrentSessionUseCase
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Entitlement
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PaymentInitiation
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Plan
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanAction
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Subscription
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.confirmsPayment
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.planActionFor
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.repositories.SubscriptionRepository
+import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.payments.StripeConfiguration
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @HiltViewModel
 class MyPlanViewModel @Inject constructor(
     private val subscriptionRepository: SubscriptionRepository,
-    private val getCurrentSessionUseCase: GetCurrentSessionUseCase
+    private val getCurrentSessionUseCase: GetCurrentSessionUseCase,
+    private val stripeConfiguration: StripeConfiguration
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -28,6 +39,14 @@ class MyPlanViewModel @Inject constructor(
 
     val uiState: StateFlow<MyPlanUiState> =
         _uiState.asStateFlow()
+
+    private var subscriberId: String? = null
+    private var subscription: Subscription? = null
+    private var plans: List<Plan> = emptyList()
+    private var entitlements: List<Entitlement> = emptyList()
+
+    /** Plan and previous period end the platform must reflect once Stripe confirms the payment. */
+    private var pendingConfirmation: Pair<String, String?>? = null
 
     init {
         loadSubscription()
@@ -44,97 +63,168 @@ class MyPlanViewModel @Inject constructor(
             return
         }
 
+        subscriberId = session.userAccountId
+
         viewModelScope.launch {
             _uiState.value = MyPlanUiState(
                 isLoading = true
             )
 
-            val subscriptionResult =
-                subscriptionRepository.findCurrentSubscription(
-                    session.userAccountId
-                )
-
-            if (subscriptionResult.isFailure) {
-                _uiState.value = MyPlanUiState(
-                    isLoading = false,
-                    errorMessage =
-                        subscriptionResult.exceptionOrNull()?.message
-                            ?: "No se pudo cargar la suscripción."
-                )
-                return@launch
-            }
-
-            val subscription =
-                subscriptionResult.getOrNull()
-
-            if (subscription == null) {
-                _uiState.value = MyPlanUiState(
-                    hasSubscription = false,
-                    isLoading = false
-                )
-                return@launch
-            }
-
-            val entitlements =
-                subscriptionRepository
-                    .findEntitlements(
-                        session.userAccountId
+            refresh()
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(isLoading = false)
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.value = MyPlanUiState(
+                        isLoading = false,
+                        errorMessage =
+                            error.message
+                                ?: "No se pudo cargar la suscripción."
                     )
-                    .getOrDefault(emptyList())
+                }
+        }
+    }
 
-            _uiState.value = MyPlanUiState(
-                subscriptionId = subscription.id,
-                planName = "Guardian+",
-                statusLabel =
-                    subscription.status.toStatusLabel(),
-                description =
-                    "Protección y seguimiento para el círculo de cuidado",
-                benefits =
-                    entitlements.map { entitlement ->
-                        entitlement.name.ifBlank {
-                            entitlement.description
+    fun selectPlan(planId: String) {
+        val owner = subscriberId ?: return
+        val plan = plans.firstOrNull { it.id == planId } ?: return
+        val action = planActionFor(subscription, plan) ?: return
+
+        if (isBusy()) return
+
+        if (plan.requiresPayment && !stripeConfiguration.isConfigured) {
+            showError(STRIPE_NOT_CONFIGURED)
+            return
+        }
+
+        viewModelScope.launch {
+            startProcessing()
+
+            when (action) {
+                PlanAction.SUBSCRIBE ->
+                    subscriptionRepository
+                        .requestSubscription(owner, plan.id)
+                        .onSuccess { requested ->
+                            if (plan.requiresPayment) {
+                                startPayment(
+                                    payment = subscriptionRepository.initiateActivationPayment(requested.id),
+                                    planId = plan.id,
+                                    previousPeriodEnd = null
+                                )
+                            } else {
+                                finishWithRefresh("Tu plan ahora es ${plan.name}.")
+                            }
                         }
-                    },
-                billingCycle =
-                    subscription.inferBillingCycle(),
-                automaticRenewal =
-                    subscription.status == "ACTIVE" &&
-                            !subscription.cancelAtPeriodEnd,
-                hasSubscription = true,
-                isLoading = false
+                        .onFailure { showError(it.message ?: "No se pudo solicitar el plan.") }
+
+                PlanAction.PAY_PENDING -> {
+                    val pending = subscription ?: return@launch
+
+                    startPayment(
+                        payment = subscriptionRepository.initiateActivationPayment(pending.id),
+                        planId = plan.id,
+                        previousPeriodEnd = null
+                    )
+                }
+
+                PlanAction.SWITCH_TO_FREE -> {
+                    val active = subscription ?: return@launch
+
+                    subscriptionRepository
+                        .changePlan(active.id, plan.id)
+                        .onSuccess { finishWithRefresh("Tu plan ahora es ${plan.name}.") }
+                        .onFailure { showError(it.message ?: "No se pudo cambiar el plan.") }
+                }
+            }
+        }
+    }
+
+    fun renew() {
+        val active = subscription ?: return
+
+        if (!_uiState.value.canRenew || isBusy()) return
+
+        if (!stripeConfiguration.isConfigured) {
+            showError(STRIPE_NOT_CONFIGURED)
+            return
+        }
+
+        viewModelScope.launch {
+            startProcessing()
+
+            startPayment(
+                payment = subscriptionRepository.initiateRenewalPayment(active.id),
+                planId = active.planId,
+                previousPeriodEnd = active.currentPeriodEnd
             )
+        }
+    }
+
+    /** The screen took the request and opened the PaymentSheet. */
+    fun onPaymentSheetPresented() {
+        _uiState.update {
+            it.copy(paymentRequest = null)
+        }
+    }
+
+    fun onPaymentSheetResult(outcome: PaymentSheetOutcome) {
+        when (outcome) {
+            PaymentSheetOutcome.Completed ->
+                awaitConfirmation()
+
+            PaymentSheetOutcome.Canceled ->
+                viewModelScope.launch {
+                    val expected = pendingConfirmation
+
+                    refresh()
+
+                    // The sheet can close after a successful payment (e.g. 3DS finished in the background)
+                    if (
+                        expected != null &&
+                        subscription.confirmsPayment(expected.first, expected.second)
+                    ) {
+                        finish("Pago confirmado. Tu plan ${planName()} está activo.")
+                    } else {
+                        finish("Pago cancelado. No se realizó ningún cobro.")
+                    }
+                }
+
+            is PaymentSheetOutcome.Failed ->
+                showError(outcome.message ?: "El pago no se pudo completar.")
         }
     }
 
     fun requestCancellation() {
         val subscriptionId =
-            _uiState.value.subscriptionId ?: return
+            subscription?.id ?: return
 
-        if (_uiState.value.isCancelling) {
+        if (isBusy()) {
             return
         }
 
         viewModelScope.launch {
-            _uiState.value =
-                _uiState.value.copy(
+            _uiState.update {
+                it.copy(
                     isCancelling = true,
-                    cancellationMessage = null,
-                    cancellationError = null
+                    actionMessage = null,
+                    actionError = null
                 )
+            }
 
             subscriptionRepository
                 .requestCancellation(subscriptionId)
-                .onSuccess { subscription ->
+                .onSuccess { cancelled ->
 
-                    _uiState.value =
-                        _uiState.value.copy(
-                            statusLabel =
-                                subscription.status.toStatusLabel(),
-                            automaticRenewal = false,
+                    refresh()
+
+                    _uiState.update {
+                        it.copy(
                             isCancelling = false,
-                            cancellationMessage =
+                            actionMessage =
                                 when (
-                                    subscription.status
+                                    cancelled.status
                                 ) {
                                     "CANCELLATION_SCHEDULED" ->
                                         "La cancelación quedó programada para el final del periodo actual."
@@ -146,18 +236,242 @@ class MyPlanViewModel @Inject constructor(
                                         "La suscripción fue actualizada correctamente."
                                 }
                         )
+                    }
                 }
                 .onFailure { error ->
 
-                    _uiState.value =
-                        _uiState.value.copy(
+                    _uiState.update {
+                        it.copy(
                             isCancelling = false,
-                            cancellationError =
+                            actionError =
                                 error.message
                                     ?: "No se pudo cancelar la suscripción."
                         )
+                    }
                 }
         }
+    }
+
+    private suspend fun startPayment(
+        payment: Result<PaymentInitiation>,
+        planId: String,
+        previousPeriodEnd: String?
+    ) {
+        payment
+            .onSuccess { initiation ->
+                pendingConfirmation = planId to previousPeriodEnd
+
+                when {
+                    initiation.canPresentPaymentSheet ->
+                        _uiState.update {
+                            it.copy(
+                                paymentRequest =
+                                    PaymentSheetRequest(initiation.clientSecret!!)
+                            )
+                        }
+
+                    // Already paid on a previous attempt: only the platform's confirmation is missing
+                    initiation.status == "CONFIRMED" ->
+                        awaitConfirmation()
+
+                    else -> {
+                        pendingConfirmation = null
+                        showError("No se pudo iniciar el pago.")
+                    }
+                }
+            }
+            .onFailure {
+                refresh()
+                showError(it.message ?: "No se pudo iniciar el pago.")
+            }
+    }
+
+    /**
+     * Stripe only says the customer paid; the plan changes when the platform receives the webhook.
+     * Polls the subscription until it reflects the payment, for about 16 seconds.
+     */
+    private fun awaitConfirmation() {
+        val (planId, previousPeriodEnd) =
+            pendingConfirmation ?: return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isAwaitingConfirmation = true,
+                    actionMessage = "Confirmando tu pago...",
+                    actionError = null
+                )
+            }
+
+            repeat(CONFIRMATION_ATTEMPTS) { attempt ->
+                refresh()
+
+                if (subscription.confirmsPayment(planId, previousPeriodEnd)) {
+                    finish("Pago confirmado. Tu plan ${planName()} está activo.")
+                    return@launch
+                }
+
+                if (attempt < CONFIRMATION_ATTEMPTS - 1) {
+                    delay(CONFIRMATION_INTERVAL_MILLIS)
+                }
+            }
+
+            finish("Recibimos tu pago. Tu plan se activará en unos segundos; vuelve a abrir esta pantalla.")
+        }
+    }
+
+    private suspend fun refresh(): Result<Unit> {
+        val owner = subscriberId
+            ?: return Result.failure(Exception("No se encontró una sesión activa."))
+
+        val loadedPlans =
+            subscriptionRepository.findPlans()
+                .getOrElse { return Result.failure(it) }
+
+        val current =
+            subscriptionRepository.findCurrentSubscription(owner)
+                .getOrElse { return Result.failure(it) }
+
+        plans = loadedPlans
+        subscription = current
+        entitlements =
+            if (current == null) {
+                emptyList()
+            } else {
+                subscriptionRepository
+                    .findEntitlements(owner)
+                    .getOrDefault(emptyList())
+            }
+
+        render()
+
+        return Result.success(Unit)
+    }
+
+    private fun render() {
+        val current = subscription
+        val currentPlan = plans.firstOrNull { it.id == current?.planId }
+
+        _uiState.update { state ->
+            state.copy(
+                subscriptionId = current?.id,
+                planName = currentPlan?.name ?: "Guardian+",
+                statusLabel =
+                    current?.status?.toStatusLabel() ?: "",
+                description =
+                    "Protección y seguimiento para el círculo de cuidado",
+                benefits =
+                    entitlements.map { entitlement ->
+                        entitlement.name.ifBlank {
+                            entitlement.description
+                        }
+                    },
+                billingCycle =
+                    current?.inferBillingCycle() ?: "",
+                automaticRenewal =
+                    current?.isActive == true &&
+                            !current.cancelAtPeriodEnd,
+                hasSubscription = current != null,
+                plans =
+                    plans
+                        .filter { it.active }
+                        .map { plan ->
+                            PlanOptionUi(
+                                id = plan.id,
+                                name = plan.name,
+                                priceLabel = plan.toPriceLabel(),
+                                isCurrent = plan.id == current?.planId,
+                                actionLabel =
+                                    planActionFor(current, plan)
+                                        ?.toLabel(plan)
+                            )
+                        },
+                canRenew =
+                    current?.canRequestRenewal == true &&
+                            currentPlan?.requiresPayment == true,
+                canCancel =
+                    current?.isPending == true ||
+                            (current?.isActive == true && !current.cancelAtPeriodEnd)
+            )
+        }
+    }
+
+    private fun isBusy(): Boolean =
+        _uiState.value.let {
+            it.isLoading || it.isProcessing || it.isCancelling || it.isAwaitingConfirmation
+        }
+
+    private fun startProcessing() {
+        _uiState.update {
+            it.copy(
+                isProcessing = true,
+                actionMessage = null,
+                actionError = null
+            )
+        }
+    }
+
+    private suspend fun finishWithRefresh(message: String) {
+        refresh()
+        finish(message)
+    }
+
+    private fun finish(message: String) {
+        pendingConfirmation = null
+
+        _uiState.update {
+            it.copy(
+                isProcessing = false,
+                isAwaitingConfirmation = false,
+                paymentRequest = null,
+                actionMessage = message,
+                actionError = null
+            )
+        }
+    }
+
+    private fun showError(message: String) {
+        pendingConfirmation = null
+
+        _uiState.update {
+            it.copy(
+                isProcessing = false,
+                isAwaitingConfirmation = false,
+                paymentRequest = null,
+                actionMessage = null,
+                actionError = message
+            )
+        }
+    }
+
+    private fun planName(): String =
+        plans.firstOrNull { it.id == subscription?.planId }?.name ?: "Guardian+"
+
+    private fun PlanAction.toLabel(plan: Plan): String =
+        when (this) {
+            PlanAction.SUBSCRIBE ->
+                if (plan.requiresPayment) "Suscribirme" else "Elegir plan gratuito"
+
+            PlanAction.PAY_PENDING ->
+                "Completar pago"
+
+            PlanAction.SWITCH_TO_FREE ->
+                "Cambiar a este plan"
+        }
+
+    private fun Plan.toPriceLabel(): String {
+        if (!requiresPayment) return "Gratis"
+
+        val symbol = if (currency == "PEN") "S/" else currency
+        val amount = price.setScale(2, RoundingMode.HALF_UP).toPlainString()
+        val period =
+            when (billingCycle) {
+                "MONTHLY" -> " / mes"
+                "ANNUAL" -> " / año"
+                else -> ""
+            }
+
+        return "$symbol $amount$period"
     }
 
     private fun String.toStatusLabel(): String =
@@ -212,5 +526,12 @@ class MyPlanViewModel @Inject constructor(
             }
 
         }.getOrDefault("—")
+    }
+
+    private companion object {
+        const val CONFIRMATION_ATTEMPTS = 8
+        const val CONFIRMATION_INTERVAL_MILLIS = 2_000L
+        const val STRIPE_NOT_CONFIGURED =
+            "Los pagos no están configurados en esta app (falta stripe.publishable.key en local.properties)."
     }
 }
