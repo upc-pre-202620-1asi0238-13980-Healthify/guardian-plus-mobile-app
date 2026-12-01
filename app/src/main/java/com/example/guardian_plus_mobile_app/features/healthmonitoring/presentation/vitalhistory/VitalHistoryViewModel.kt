@@ -47,9 +47,8 @@ class VitalHistoryViewModel @Inject constructor(
     // A newer period replaces a load still running, so an older answer cannot land on top of it
     private var loadJob: Job? = null
 
-    init {
-        load()
-    }
+    // Loaded by the screen each time it is shown (see VitalHistoryScreen), not once here: the ViewModel outlives
+    // tab switches, so a wristband linked or readings sent later would otherwise never reach the chart
 
     fun load() {
         val period = _uiState.value.filter.period

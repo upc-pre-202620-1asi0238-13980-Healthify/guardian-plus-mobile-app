@@ -60,6 +60,8 @@ fun VitalHistoryScreen(
     val careContext = LocalCareContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // The ViewModel lives as long as the "Salud" entry, so every time the tab is shown the period is loaded again
+    LaunchedEffect(Unit) { viewModel.load() }
     // The ViewModel decides whether the new filter needs another period from the platform
     LaunchedEffect(filter) { viewModel.applyFilter(filter) }
 
