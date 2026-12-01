@@ -43,11 +43,6 @@ import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentati
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.livevitals.LiveVitalsViewModel
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.wearable.LinkWearableSheet
 import com.example.guardian_plus_mobile_app.features.profile.presentation.switcher.CareRecipientSwitcherSheet
-import com.example.guardian_plus_mobile_app.features.subscriptions.application.EntitlementState
-import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.MinimumPlan
-import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanEntitlements
-import com.example.guardian_plus_mobile_app.features.subscriptions.presentation.gate.PlanLockedCard
-import com.example.guardian_plus_mobile_app.features.subscriptions.presentation.gate.entitlementState
 import java.time.ZoneId
 
 /** "Inicio" tab: how the care recipient is doing right now. Only reads live vitals, so no ViewModel of its own. */
@@ -61,14 +56,9 @@ fun HomeScreen(
     onProfileClick: () -> Unit = {},
     onCareRecipientChanged: () -> Unit = {},
     onAddCareRecipientClick: (userAccountId: String) -> Unit = {},
-    onVideoCallClick: () -> Unit = {},
-    onUpgradeClick: () -> Unit = {}
+    onVideoCallClick: () -> Unit = {}
 ) {
     val careContext = LocalCareContext.current
-    // Only a plan known to lack live monitoring locks the card; while it loads the vitals stay visible
-    val entitlements = entitlementState()
-    val vitalsLocked = entitlements is EntitlementState.Loaded &&
-        !entitlements.allows(PlanEntitlements.HEALTH_MONITORING)
     var isLinkWearableOpen by rememberSaveable { mutableStateOf(false) }
     var isSwitcherOpen by rememberSaveable { mutableStateOf(false) }
     val linkedMessage = stringResource(R.string.wearable_linked)
@@ -89,9 +79,7 @@ fun HomeScreen(
         onSeeVitalsClick = onSeeVitalsClick,
         onSeeAgendaClick = showComingSoon,
         onAccountClick = onProfileClick,
-        onLinkWristbandClick = { isLinkWearableOpen = true },
-        vitalsLocked = vitalsLocked,
-        onUpgradeClick = onUpgradeClick
+        onLinkWristbandClick = { isLinkWearableOpen = true }
     )
     if (isLinkWearableOpen) {
         LinkWearableSheet(
@@ -133,9 +121,7 @@ fun HomeContent(
     onSeeVitalsClick: () -> Unit,
     onSeeAgendaClick: () -> Unit,
     onAccountClick: () -> Unit = {},
-    onLinkWristbandClick: () -> Unit = {},
-    vitalsLocked: Boolean = false,
-    onUpgradeClick: () -> Unit = {}
+    onLinkWristbandClick: () -> Unit = {}
 ) {
     val careContext = LocalCareContext.current
     val vitals = uiState.vitals
@@ -195,16 +181,12 @@ fun HomeContent(
                 )
             }
             item {
-                if (vitalsLocked) {
-                    PlanLockedCard(minimumPlan = MinimumPlan.GUARDIAN_PLUS, onUpgrade = onUpgradeClick)
-                } else {
-                    VitalsSummaryCard(
-                        vitals = vitals,
-                        bloodPressureText = uiState.bloodPressureText,
-                        bloodPressureOutOfRange = uiState.bloodPressureOutOfRange,
-                        now = uiState.now
-                    )
-                }
+                VitalsSummaryCard(
+                    vitals = vitals,
+                    bloodPressureText = uiState.bloodPressureText,
+                    bloodPressureOutOfRange = uiState.bloodPressureOutOfRange,
+                    now = uiState.now
+                )
             }
             item {
                 SectionTitle(

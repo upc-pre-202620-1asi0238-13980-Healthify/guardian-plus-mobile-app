@@ -53,7 +53,10 @@ fun HealthScreen(modifier: Modifier = Modifier, onUpgradeClick: () -> Unit = {})
         onSearchClick = { showFilters = true }
     ) {
         when (selectedTab) {
-            HealthTab.NOW -> LiveVitalsScreen(viewModel = liveVitalsViewModel, filter = filter)
+            // Live vitals are part of "Guardian+"
+            HealthTab.NOW -> PlanGate(entitlement = PlanEntitlements.HEALTH_MONITORING, onUpgrade = onUpgradeClick) {
+                LiveVitalsScreen(viewModel = liveVitalsViewModel, filter = filter)
+            }
             // The history, its weekly report and the export are part of "Cuidado Pro"
             HealthTab.HISTORY -> PlanGate(entitlement = PlanEntitlements.VITAL_SIGNS_HISTORY, onUpgrade = onUpgradeClick) {
                 VitalHistoryScreen(filter = filter)
