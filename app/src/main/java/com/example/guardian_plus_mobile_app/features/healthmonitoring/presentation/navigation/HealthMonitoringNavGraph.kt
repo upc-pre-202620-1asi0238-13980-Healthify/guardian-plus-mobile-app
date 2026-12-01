@@ -4,8 +4,6 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.health.HealthScreen
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.home.HomeScreen
-import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanEntitlements
-import com.example.guardian_plus_mobile_app.features.subscriptions.presentation.gate.PlanGate
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -36,15 +34,12 @@ fun NavGraphBuilder.healthMonitoringNavGraph(
             onProfileClick = onOpenProfile,
             onCareRecipientChanged = onCareRecipientChanged,
             onAddCareRecipientClick = onAddCareRecipient,
-            onVideoCallClick = onVideoCallClick,
-            onUpgradeClick = onOpenMyPlan
+            onVideoCallClick = onVideoCallClick
         )
     }
 
     composable<HealthRoute> {
-        // Live vitals need "Guardian+"; the history inside the tab is gated again for "Cuidado Pro"
-        PlanGate(entitlement = PlanEntitlements.HEALTH_MONITORING, onUpgrade = onOpenMyPlan) {
-            HealthScreen(onUpgradeClick = onOpenMyPlan)
-        }
+        // Each tab is gated on its own plan, so the header and the tabs stay visible
+        HealthScreen(onUpgradeClick = onOpenMyPlan)
     }
 }
