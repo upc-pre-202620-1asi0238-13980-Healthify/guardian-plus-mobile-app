@@ -15,6 +15,9 @@ import com.example.guardian_plus_mobile_app.features.mobilitygeofencing.presenta
 import com.example.guardian_plus_mobile_app.features.mobilitygeofencing.presentation.safezone.CreateSafeZoneScreen
 import com.example.guardian_plus_mobile_app.features.mobilitygeofencing.presentation.safezone.EditSafeZoneScreen
 import com.example.guardian_plus_mobile_app.features.mobilitygeofencing.presentation.safezone.SafeZonesScreen
+import com.example.guardian_plus_mobile_app.features.profile.presentation.navigation.MyPlanRoute
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanEntitlements
+import com.example.guardian_plus_mobile_app.features.subscriptions.presentation.gate.PlanGate
 import com.example.guardian_plus_mobile_app.navigation.LocationRoute
 import kotlinx.serialization.Serializable
 
@@ -55,69 +58,81 @@ data object UnansweredCallRoute
 fun NavGraphBuilder.mobilityGeofencingNavGraph(
     navController: NavController
 ) {
+    // Location features depend on the plan; a locked one leads to "Mi plan"
+    val openMyPlan: () -> Unit = { navController.navigate(MyPlanRoute) { launchSingleTop = true } }
+    val back: () -> Unit = { navController.popBackStack() }
+
     composable<LocationRoute> {
         val careContext = LocalCareContext.current
         val citizenId = careContext.careRecipientProfileId
 
-        LocationTrackingScreen(
-            fragileCitizenId = citizenId,
-            onNavigateToHistory = {
-                navController.navigate(LocationHistoryRoute)
-            },
-            onNavigateToSafeZones = {
-                navController.navigate(SafeZonesRoute)
-            },
-            onNavigateToVideoCall = {
-                navController.navigate(DirectCommunicationRoute)
-            },
-            onNavigateToVoiceCall = {
-                navController.navigate(VoiceCallRoute)
-            },
-            onNavigateToDeviceStatusCheck = {
-                navController.navigate(DeviceStatusCheckRoute)
-            },
-            onNavigateToUnansweredCall = {
-                navController.navigate(UnansweredCallRoute)
-            }
-        )
+        PlanGate(entitlement = PlanEntitlements.REAL_TIME_LOCATION, onUpgrade = openMyPlan) {
+            LocationTrackingScreen(
+                fragileCitizenId = citizenId,
+                onNavigateToHistory = {
+                    navController.navigate(LocationHistoryRoute)
+                },
+                onNavigateToSafeZones = {
+                    navController.navigate(SafeZonesRoute)
+                },
+                onNavigateToVideoCall = {
+                    navController.navigate(DirectCommunicationRoute)
+                },
+                onNavigateToVoiceCall = {
+                    navController.navigate(VoiceCallRoute)
+                },
+                onNavigateToDeviceStatusCheck = {
+                    navController.navigate(DeviceStatusCheckRoute)
+                },
+                onNavigateToUnansweredCall = {
+                    navController.navigate(UnansweredCallRoute)
+                }
+            )
+        }
     }
 
     composable<SafeZonesRoute> {
         val careContext = LocalCareContext.current
         val citizenId = careContext.careRecipientProfileId
 
-        SafeZonesScreen(
-            fragileCitizenId = citizenId,
-            onBackClick = { navController.popBackStack() },
-            onNavigateToCreate = { navController.navigate(CreateSafeZoneRoute) },
-            onNavigateToEdit = { id, name, lat, lng, radius ->
-                navController.navigate(EditSafeZoneRoute(id, name, lat, lng, radius))
-            }
-        )
+        PlanGate(entitlement = PlanEntitlements.GEOFENCING, onUpgrade = openMyPlan, onBack = back) {
+            SafeZonesScreen(
+                fragileCitizenId = citizenId,
+                onBackClick = { navController.popBackStack() },
+                onNavigateToCreate = { navController.navigate(CreateSafeZoneRoute) },
+                onNavigateToEdit = { id, name, lat, lng, radius ->
+                    navController.navigate(EditSafeZoneRoute(id, name, lat, lng, radius))
+                }
+            )
+        }
     }
 
     composable<CreateSafeZoneRoute> {
         val careContext = LocalCareContext.current
         val citizenId = careContext.careRecipientProfileId
 
-        CreateSafeZoneScreen(
-            fragileCitizenId = citizenId,
-            onBackClick = {
-                navController.popBackStack()
-            }
-        )
+        PlanGate(entitlement = PlanEntitlements.GEOFENCING, onUpgrade = openMyPlan, onBack = back) {
+            CreateSafeZoneScreen(
+                fragileCitizenId = citizenId,
+                onBackClick = {
+                    navController.popBackStack()
+                }
+            )
+        }
     }
 
     composable<LocationHistoryRoute> {
         val careContext = LocalCareContext.current
         val citizenId = careContext.careRecipientProfileId
 
-        LocationHistoryScreen(
-            fragileCitizenId = citizenId,
-            onBackClick = {
-                navController.popBackStack()
-            }
-        )
+        PlanGate(entitlement = PlanEntitlements.LOCATION_HISTORY, onUpgrade = openMyPlan, onBack = back) {
+            LocationHistoryScreen(
+                fragileCitizenId = citizenId,
+                onBackClick = {
+                    navController.popBackStack()
+                }
+            )
+        }
     }
 
     composable<EditSafeZoneRoute> { backStackEntry ->
@@ -125,15 +140,17 @@ fun NavGraphBuilder.mobilityGeofencingNavGraph(
         val careContext = LocalCareContext.current
         val citizenId = careContext.careRecipientProfileId
 
-        EditSafeZoneScreen(
-            safeZoneId = route.safeZoneId,
-            initialName = route.name,
-            initialLat = route.latitude,
-            initialLng = route.longitude,
-            initialRadius = route.radius,
-            fragileCitizenId = citizenId,
-            onBackClick = { navController.popBackStack() }
-        )
+        PlanGate(entitlement = PlanEntitlements.GEOFENCING, onUpgrade = openMyPlan, onBack = back) {
+            EditSafeZoneScreen(
+                safeZoneId = route.safeZoneId,
+                initialName = route.name,
+                initialLat = route.latitude,
+                initialLng = route.longitude,
+                initialRadius = route.radius,
+                fragileCitizenId = citizenId,
+                onBackClick = { navController.popBackStack() }
+            )
+        }
     }
 
     // US-23: Evaluation & Entry Route connected to LocalCareContext.current.careRecipientProfileId

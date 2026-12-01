@@ -64,7 +64,8 @@ fun MedicationScreen(
     modifier: Modifier = Modifier,
     viewModel: MedicationViewModel = hiltViewModel(),
     onBackClick: () -> Unit,
-    onAddDoseClick: () -> Unit
+    onAddDoseClick: () -> Unit,
+    showAdherence: Boolean = true
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -77,7 +78,8 @@ fun MedicationScreen(
             onAddDoseClick = onAddDoseClick,
             onRetryClick = viewModel::load,
             onConfirmDose = viewModel::confirmDose,
-            onMarkDoseAsMissed = viewModel::markDoseAsMissed
+            onMarkDoseAsMissed = viewModel::markDoseAsMissed,
+            showAdherence = showAdherence
         )
         SnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter))
     }
@@ -91,7 +93,9 @@ fun MedicationContent(
     onAddDoseClick: () -> Unit,
     onRetryClick: () -> Unit,
     onConfirmDose: (Reminder) -> Unit,
-    onMarkDoseAsMissed: (Reminder) -> Unit
+    onMarkDoseAsMissed: (Reminder) -> Unit,
+    // The weekly adherence is part of the "Cuidado Pro" plan; the doses themselves are in every plan
+    showAdherence: Boolean = true
 ) {
     val careContext = LocalCareContext.current
     // Marking a dose as missed closes it for good, so it is asked first
@@ -118,7 +122,8 @@ fun MedicationContent(
                     uiState = uiState,
                     onAddDoseClick = onAddDoseClick,
                     onConfirmDose = onConfirmDose,
-                    onReviewDose = { reviewingId = it.id }
+                    onReviewDose = { reviewingId = it.id },
+                    showAdherence = showAdherence
                 )
             }
         }
@@ -149,7 +154,8 @@ private fun MedicationList(
     uiState: MedicationUiState,
     onAddDoseClick: () -> Unit,
     onConfirmDose: (Reminder) -> Unit,
-    onReviewDose: (Reminder) -> Unit
+    onReviewDose: (Reminder) -> Unit,
+    showAdherence: Boolean
 ) {
     val doses = uiState.doses
     val nextDose = uiState.nextDose
@@ -202,8 +208,10 @@ private fun MedicationList(
                 onActionClick = { onReviewDose(dose) }
             )
         }
-        item(key = "adherence-title") { RoutineSectionTitle(text = stringResource(R.string.medication_adherence_title)) }
-        item(key = "adherence") { WeeklyAdherenceCard(adherence = uiState.weeklyAdherence) }
+        if (showAdherence) {
+            item(key = "adherence-title") { RoutineSectionTitle(text = stringResource(R.string.medication_adherence_title)) }
+            item(key = "adherence") { WeeklyAdherenceCard(adherence = uiState.weeklyAdherence) }
+        }
     }
 }
 

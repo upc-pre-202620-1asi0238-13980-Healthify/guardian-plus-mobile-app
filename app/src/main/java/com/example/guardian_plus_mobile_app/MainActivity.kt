@@ -23,6 +23,7 @@ import com.example.guardian_plus_mobile_app.features.emergencyalerting.presentat
 import com.example.guardian_plus_mobile_app.features.emergencyalerting.presentation.push.PushRegistration
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.navigation.HomeRoute
 import com.example.guardian_plus_mobile_app.features.profile.presentation.navigation.SessionStartRoute
+import com.example.guardian_plus_mobile_app.features.subscriptions.application.EntitlementStore
 import com.example.guardian_plus_mobile_app.navigation.AppNavHost
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -35,6 +36,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var careContextStore: CareContextStore
+
+    @Inject
+    lateinit var entitlementStore: EntitlementStore
 
     // The alert of the push notification that opened the app, until its detail is shown
     private var notificationAlertId by mutableStateOf<String?>(null)
@@ -84,6 +88,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    // The plan may have changed while the app was away (e.g. paid from another device)
+    override fun onStart() {
+        super.onStart()
+        if (getCurrentSession() != null) entitlementStore.refresh()
     }
 
     // A notification tapped while the app is already running (singleTop)

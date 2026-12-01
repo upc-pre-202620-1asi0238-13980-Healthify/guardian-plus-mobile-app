@@ -37,6 +37,7 @@ import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentati
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.navigation.healthMonitoringNavGraph
 import com.example.guardian_plus_mobile_app.features.mobilitygeofencing.presentation.navigation.DirectCommunicationRoute
 import com.example.guardian_plus_mobile_app.features.mobilitygeofencing.presentation.navigation.mobilityGeofencingNavGraph
+import com.example.guardian_plus_mobile_app.features.profile.presentation.navigation.MyPlanRoute
 import com.example.guardian_plus_mobile_app.features.profile.presentation.navigation.OnboardingRoute
 import com.example.guardian_plus_mobile_app.features.profile.presentation.navigation.ProfileHomeRoute
 import com.example.guardian_plus_mobile_app.features.profile.presentation.navigation.SessionStartRoute
@@ -163,6 +164,11 @@ fun AppNavHost(
                                 isAddingCareRecipient = true
                             )
                         )
+                    },
+                    onOpenMyPlan = {
+                        navController.navigate(MyPlanRoute) {
+                            launchSingleTop = true
+                        }
                     },
                     onVideoCallClick = {
                         navController.navigate(DirectCommunicationRoute) {

@@ -818,4 +818,11 @@
     <string name="notification_channel_silent_alerts_description">Alertas no críticas mientras el modo silencioso está activo</string>
     <string name="notification_channel_reminders">Recordatorios</string>
     <string name="notification_channel_reminders_description">Avisos preventivos antes de las citas médicas de la persona bajo cuidado</string>
+
+    <!-- Subscriptions: features the plan does not include -->
+    <string name="plan_locked_title">Función no incluida en tu plan</string>
+    <string name="plan_locked_from_guardian_plus">Disponible desde Guardian+</string>
+    <string name="plan_locked_in_care_pro">Disponible en Cuidado Pro</string>
+    <string name="plan_locked_upgrade">Mejorar plan</string>
+    <string name="plan_locked_back">Atrás</string>
 </resources>
