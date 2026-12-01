@@ -75,4 +75,18 @@
     <string name="gp_sub_confirm_free_plan">Do you want to select the %1$s plan?</string>
     <string name="gp_sub_confirm_renewal">You will make a new payment to extend your subscription period. Renewal will be confirmed after payment verification.</string>
     <string name="gp_sub_confirm_cancellation">Your subscription will be cancelled at the end of the current period. You will retain its benefits until then.</string>
+    <string name="gp_sub_upgrade">Upgrade plan</string>
+    <string name="gp_sub_downgrade">Change at period end</string>
+    <string name="gp_sub_keep_current">Keep my current plan</string>
+    <string name="gp_sub_upgrade_paid_note">Estimated payment today: %1$s, covering the difference until %2$s.</string>
+    <string name="gp_sub_upgrade_free_note">Estimated payment today: %1$s. Your new billing period starts today.</string>
+    <string name="gp_sub_downgrade_note">Applies on %1$s. You retain your current benefits until then.</string>
+    <string name="gp_sub_change_programmed">Scheduled change</string>
+    <string name="gp_sub_scheduled_change_notice">Your plan will change to %1$s on %2$s.</string>
+    <string name="gp_sub_downgrade_scheduled">You will keep %1$s until %2$s and then switch to %3$s.</string>
+    <string name="gp_sub_keep_current_success">You will keep your %1$s plan.</string>
+    <string name="gp_sub_period_end_fallback">the end of the period</string>
+    <string name="gp_sub_confirm_upgrade">You are upgrading to %1$s. The final amount will appear in the payment form.</string>
+    <string name="gp_sub_confirm_downgrade">The change to %1$s will be scheduled for the end of the current period. No payment will be made now.</string>
+    <string name="gp_sub_confirm_keep_current">Do you want to cancel the scheduled change and keep your current plan?</string>
 </resources>

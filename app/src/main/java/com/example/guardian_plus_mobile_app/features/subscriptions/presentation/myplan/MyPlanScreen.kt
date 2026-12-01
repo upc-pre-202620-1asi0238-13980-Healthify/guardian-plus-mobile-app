@@ -47,6 +47,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.guardian_plus_mobile_app.BuildConfig
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanAction
 import com.stripe.android.PaymentConfiguration
 import com.stripe.android.paymentsheet.PaymentSheet
 import com.stripe.android.paymentsheet.PaymentSheetResult
@@ -154,14 +155,16 @@ val paymentSheet = remember(viewModel) {
         onCancelSubscriptionClick =
             viewModel::requestCancellation,
         onSelectPlan = viewModel::selectPlan,
-        onRenewClick = viewModel::renew
+        onRenewClick = viewModel::renew,
+        onKeepCurrentPlanClick = viewModel::keepCurrentPlan
     )
 }
 
 private enum class ConfirmationAction {
     SELECT_PLAN,
     RENEW,
-    CANCEL
+    CANCEL,
+    KEEP_CURRENT
 }
 
 private data class PlanConfirmation(
@@ -177,7 +180,8 @@ private fun MyPlanContent(
     onRefresh: () -> Unit,
     onCancelSubscriptionClick: () -> Unit,
     onSelectPlan: (String) -> Unit,
-    onRenewClick: () -> Unit
+    onRenewClick: () -> Unit,
+    onKeepCurrentPlanClick: () -> Unit = {}
 ) {
     var confirmation by remember {
         mutableStateOf<PlanConfirmation?>(null)
@@ -345,6 +349,36 @@ private fun MyPlanContent(
                             }
                         }
 
+                        uiState.scheduledChangeNotice?.let { notice ->
+                            item {
+                                InformationCard(message = notice)
+                            }
+                        }
+
+                        if (uiState.canKeepCurrentPlan) {
+                            item {
+                                OutlinedButton(
+                                    onClick = {
+                                        confirmation = PlanConfirmation(
+                                            ConfirmationAction.KEEP_CURRENT
+                                        )
+                                    },
+                                    enabled = uiState.canMutate,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.gp_sub_keep_current
+                                        ),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+
                         if (uiState.canRenew) {
                             item {
                                 Button(
@@ -460,11 +494,6 @@ private fun MyPlanContent(
                             enabled =
                                 uiState.canMutate,
 
-                            showPaidChangeNotice =
-                                uiState.hasSubscription &&
-                                        !plan.isCurrent &&
-                                        plan.requiresPayment &&
-                                        plan.actionLabel == null,
 
                             onSelect = {
                                 confirmation =
@@ -505,14 +534,39 @@ private fun MyPlanContent(
 
             ConfirmationAction.CANCEL ->
                 stringResource(R.string.gp_sub_cancel)
+
+            ConfirmationAction.KEEP_CURRENT ->
+                stringResource(R.string.gp_sub_keep_current)
         }
 
         val message = when (pending.action) {
             ConfirmationAction.SELECT_PLAN -> {
-                if (selectedPlan?.requiresPayment == true) {
-                    stringResource(R.string.gp_sub_confirm_paid_plan, selectedPlan.name, selectedPlan.priceLabel)
-                } else {
-                    stringResource(R.string.gp_sub_confirm_free_plan, selectedPlan?.name.orEmpty())
+                when (selectedPlan?.action) {
+                    PlanAction.UPGRADE ->
+                        stringResource(
+                            R.string.gp_sub_confirm_upgrade,
+                            selectedPlan.name
+                        )
+
+                    PlanAction.DOWNGRADE ->
+                        stringResource(
+                            R.string.gp_sub_confirm_downgrade,
+                            selectedPlan.name
+                        )
+
+                    else ->
+                        if (selectedPlan?.requiresPayment == true) {
+                            stringResource(
+                                R.string.gp_sub_confirm_paid_plan,
+                                selectedPlan.name,
+                                selectedPlan.priceLabel
+                            )
+                        } else {
+                            stringResource(
+                                R.string.gp_sub_confirm_free_plan,
+                                selectedPlan?.name.orEmpty()
+                            )
+                        }
                 }
             }
 
@@ -526,6 +580,8 @@ private fun MyPlanContent(
                     stringResource(R.string.gp_sub_confirm_cancellation)
                 }
             }
+            ConfirmationAction.KEEP_CURRENT ->
+                stringResource(R.string.gp_sub_confirm_keep_current)
         }
 
         AlertDialog(
@@ -565,6 +621,9 @@ private fun MyPlanContent(
 
                             ConfirmationAction.CANCEL ->
                                 onCancelSubscriptionClick()
+
+                            ConfirmationAction.KEEP_CURRENT ->
+                                onKeepCurrentPlanClick()
                         }
                     }
                 ) {
@@ -805,7 +864,6 @@ private fun BenefitsCard(
 private fun PlanOptionCard(
     plan: PlanOptionUi,
     enabled: Boolean,
-    showPaidChangeNotice: Boolean,
     onSelect: () -> Unit
 ) {
     PlanSurface(
@@ -853,6 +911,10 @@ private fun PlanOptionCard(
                 )
             }
 
+        plan.note?.let { note ->
+            InformationCard(message = note)
+        }
+
         if (plan.actionLabel != null) {
             Button(
                 onClick = onSelect,
@@ -867,19 +929,6 @@ private fun PlanOptionCard(
             ) {
                 Text(plan.actionLabel)
             }
-        } else if (showPaidChangeNotice) {
-            Text(
-                text =
-                    stringResource(R.string.gp_sub_paid_change_unavailable),
-
-                style =
-                    MaterialTheme.typography.bodySmall,
-
-                color =
-                    MaterialTheme
-                        .colorScheme
-                        .onSurfaceVariant
-            )
         }
     }
 }

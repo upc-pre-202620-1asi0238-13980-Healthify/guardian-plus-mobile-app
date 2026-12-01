@@ -1,5 +1,7 @@
 package com.example.guardian_plus_mobile_app.features.subscriptions.presentation.myplan
 
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanAction
+
 data class MyPlanUiState(
     val subscriptionId: String? = null,
     val planName: String = "",
@@ -26,7 +28,9 @@ data class MyPlanUiState(
     val currentPeriodEnd: String? = null,
     val currentPriceLabel: String = "",
     val cancelAtPeriodEnd: Boolean = false,
-    val isPendingPayment: Boolean = false
+    val isPendingPayment: Boolean = false,
+    val scheduledChangeNotice: String? = null,
+    val canKeepCurrentPlan: Boolean = false
 ) {
     val isBusy: Boolean
         get() = isLoading ||
@@ -51,7 +55,9 @@ data class PlanOptionUi(
 
     // Benefits obtained from the backend catalog.
     val entitlementCodes: Set<String> = emptySet(),
-    val requiresPayment: Boolean = false
+    val requiresPayment: Boolean = false,
+    val note: String? = null,
+    val action: PlanAction? = null
 )
 
 data class PaymentSheetRequest(

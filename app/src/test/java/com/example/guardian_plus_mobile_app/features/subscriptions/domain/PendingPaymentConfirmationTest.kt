@@ -199,4 +199,82 @@ class PendingPaymentConfirmationTest {
             )
         )
     }
+
+    @Test
+    fun `upgrade is not confirmed while the previous plan remains active`() {
+        val upgrade = activation.copy(
+            planId = "pro"
+        )
+
+        assertFalse(
+            upgrade.matches(
+                activeSubscription,
+                entitlements
+            )
+        )
+    }
+
+    @Test
+    fun `scheduled plan change does not confirm an upgrade payment`() {
+        val upgrade = activation.copy(
+            planId = "pro"
+        )
+
+        val scheduled = activeSubscription.copy(
+            scheduledPlanId = "pro"
+        )
+
+        assertFalse(
+            upgrade.matches(
+                scheduled,
+                entitlements
+            )
+        )
+    }
+
+    @Test
+    fun `upgrade can be confirmed without extending the billing period`() {
+        val upgrade = activation.copy(
+            planId = "pro",
+            entitlementCodes = activation.entitlementCodes +
+                "LOCATION_HISTORY"
+        )
+
+        val upgraded = activeSubscription.copy(
+            planId = "pro"
+        )
+
+        val upgradedEntitlements = entitlements + Entitlement(
+            code = "LOCATION_HISTORY",
+            name = "Location history",
+            description = "Previous locations"
+        )
+
+        assertTrue(
+            upgrade.matches(
+                upgraded,
+                upgradedEntitlements
+            )
+        )
+    }
+
+    @Test
+    fun `upgrade requires all entitlements of the destination plan`() {
+        val upgrade = activation.copy(
+            planId = "pro",
+            entitlementCodes = activation.entitlementCodes +
+                "LOCATION_HISTORY"
+        )
+
+        val upgraded = activeSubscription.copy(
+            planId = "pro"
+        )
+
+        assertFalse(
+            upgrade.matches(
+                upgraded,
+                entitlements
+            )
+        )
+    }
 }

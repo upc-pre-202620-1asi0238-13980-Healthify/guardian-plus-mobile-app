@@ -14,12 +14,17 @@ import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanAction
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Subscription
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.planActionFor
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.upgradeAmount
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.repositories.SubscriptionRepository
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.local.PendingPaymentStore
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.payments.StripeConfiguration
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -144,11 +149,14 @@ class MyPlanViewModel @Inject constructor(
             it.id == planId
         } ?: return
 
-        if (allowedAction(subscription, plan) == null) {
-            return
-        }
+        val selectedAction =
+            allowedAction(subscription, plan) ?: return
 
-        if (plan.requiresPayment && !paymentsConfigured()) {
+        if (
+            selectedAction != PlanAction.DOWNGRADE &&
+            plan.requiresPayment &&
+            !paymentsConfigured()
+        ) {
             showError(localized(R.string.gp_sub_payments_unavailable))
             return
         }
@@ -171,6 +179,30 @@ class MyPlanViewModel @Inject constructor(
                 subscription,
                 freshPlan
             ) ?: error("Plan action unavailable")
+
+            if (
+                action != selectedAction ||
+                freshPlan.price.compareTo(plan.price) != 0 ||
+                freshPlan.currency != plan.currency ||
+                freshPlan.requiresPayment != plan.requiresPayment ||
+                freshPlan.billingCycle != plan.billingCycle
+            ) {
+                showMessage(
+                    localized(R.string.gp_sub_state_changed)
+                )
+                return@runAction
+            }
+
+            if (
+                action != PlanAction.DOWNGRADE &&
+                freshPlan.requiresPayment &&
+                !paymentsConfigured()
+            ) {
+                showError(
+                    localized(R.string.gp_sub_payments_unavailable)
+                )
+                return@runAction
+            }
 
             requireOwner(owner)
 
@@ -237,28 +269,134 @@ class MyPlanViewModel @Inject constructor(
                     )
                 }
 
-                PlanAction.SWITCH_TO_FREE -> {
-                    check(!freshPlan.requiresPayment)
-
+                PlanAction.UPGRADE -> {
                     val active = subscription
                         ?: error("Subscription unavailable")
 
-                    check(active.subscriberId == owner)
+                    check(active.isActive)
+                    requireOwner(active.subscriberId)
 
-                    val changed =
+                    val payment =
                         subscriptionRepository
-                            .changePlan(
+                            .initiatePlanChangePayment(
                                 active.id,
                                 freshPlan.id
                             )
                             .getOrThrow()
 
-                    verifyPlanChange(
-                        changed.id,
-                        freshPlan
+                    startPayment(
+                        payment = payment,
+                        target = active,
+                        plan = freshPlan,
+                        previousPeriodEnd = null,
+                        isUpgrade = true
                     )
                 }
+
+                PlanAction.DOWNGRADE -> {
+                    val active = subscription
+                        ?: error("Subscription unavailable")
+
+                    check(active.isActive)
+                    requireOwner(active.subscriberId)
+
+                    val keptPlan = planName()
+
+                    subscriptionRepository
+                        .changePlan(
+                            active.id,
+                            freshPlan.id
+                        )
+                        .getOrThrow()
+
+                    refresh()
+
+                    val updated = subscription
+                        ?: error("Subscription unavailable")
+
+                    requireOwner(updated.subscriberId)
+
+                    check(updated.id == active.id)
+
+                    if (
+                        updated.isActive &&
+                        updated.planId == freshPlan.id
+                    ) {
+                        verifyPlanChange(
+                            updated.id,
+                            freshPlan
+                        )
+                    } else {
+                        check(
+                            updated.planId == active.planId &&
+                            updated.scheduledPlanId == freshPlan.id
+                        )
+
+                        entitlementStore.refresh()
+
+                        showMessage(
+                            localized(
+                                R.string.gp_sub_downgrade_scheduled,
+                                keptPlan,
+                                updated.currentPeriodEnd.toDateLabel(),
+                                freshPlan.name
+                            )
+                        )
+                    }
+                }
             }
+        }
+    }
+
+    fun keepCurrentPlan() {
+        if (!canMutate()) return
+
+        val previous = subscription ?: return
+
+        if (!previous.hasScheduledPlanChange) return
+
+        runAction {
+            refresh()
+
+            if (subscription != previous) {
+                showMessage(
+                    localized(R.string.gp_sub_state_changed)
+                )
+                return@runAction
+            }
+
+            val active = subscription
+                ?: error("Subscription unavailable")
+
+            requireOwner(active.subscriberId)
+
+            check(active.hasScheduledPlanChange)
+
+            subscriptionRepository
+                .cancelScheduledPlanChange(active.id)
+                .getOrThrow()
+
+            refresh()
+
+            val updated = subscription
+                ?: error("Subscription unavailable")
+
+            requireOwner(updated.subscriberId)
+
+            check(
+                updated.id == active.id &&
+                updated.planId == active.planId &&
+                !updated.hasScheduledPlanChange
+            )
+
+            entitlementStore.refresh()
+
+            showMessage(
+                localized(
+                    R.string.gp_sub_keep_current_success,
+                    planName()
+                )
+            )
         }
     }
 
@@ -427,11 +565,20 @@ class MyPlanViewModel @Inject constructor(
         payment: PaymentInitiation,
         target: Subscription,
         plan: Plan,
-        previousPeriodEnd: String?
+        previousPeriodEnd: String?,
+        isUpgrade: Boolean = false
     ) {
         requireOwner(target.subscriberId)
 
-        check(target.planId == plan.id)
+        if (isUpgrade) {
+            check(
+                target.isActive &&
+                target.planId != plan.id &&
+                previousPeriodEnd == null
+            )
+        } else {
+            check(target.planId == plan.id)
+        }
 
         check(
             payment.canPresentPaymentSheet ||
@@ -622,6 +769,10 @@ class MyPlanViewModel @Inject constructor(
             it.id == current?.planId
         }
 
+        val scheduledPlan = plans.firstOrNull {
+            it.id == current?.scheduledPlanId
+        }
+
         _uiState.update { state ->
             state.copy(
                 subscriptionId = current?.id,
@@ -667,19 +818,26 @@ class MyPlanViewModel @Inject constructor(
                     .filter { it.active }
                     .sortedBy { it.price }
                     .map { plan ->
+                        val action = allowedAction(current, plan)
+
                         PlanOptionUi(
                             id = plan.id,
                             name = plan.name,
                             priceLabel = plan.toPriceLabel(),
                             isCurrent =
                                 plan.id == current?.planId,
-                            actionLabel =
-                                allowedAction(current, plan)
-                                    ?.toLabel(plan),
+                            actionLabel = action?.toLabel(plan),
                             entitlementCodes =
                                 plan.entitlementCodes,
                             requiresPayment =
-                                plan.requiresPayment
+                                plan.requiresPayment,
+                            action = action,
+                            note = planChangeNote(
+                                current,
+                                currentPlan,
+                                plan,
+                                action
+                            )
                         )
                     },
 
@@ -692,7 +850,19 @@ class MyPlanViewModel @Inject constructor(
                             (
                                 current?.isActive == true &&
                                 !current.cancelAtPeriodEnd
-                            )
+                            ),
+
+                scheduledChangeNotice =
+                    scheduledPlan?.let {
+                        localized(
+                            R.string.gp_sub_scheduled_change_notice,
+                            it.name,
+                            current?.currentPeriodEnd.toDateLabel()
+                        )
+                    },
+
+                canKeepCurrentPlan =
+                    current?.hasScheduledPlanChange == true
             )
         }
     }
@@ -710,7 +880,7 @@ class MyPlanViewModel @Inject constructor(
             return null
         }
 
-        return planActionFor(current, plan)
+        return planActionFor(current, plan, plans.firstOrNull { it.id == current?.planId })
     }
 
     private fun canMutate(): Boolean =
@@ -834,9 +1004,81 @@ class MyPlanViewModel @Inject constructor(
             PlanAction.PAY_PENDING ->
                 localized(R.string.gp_sub_complete_payment)
 
-            PlanAction.SWITCH_TO_FREE ->
-                localized(R.string.gp_sub_change_plan)
+            PlanAction.UPGRADE ->
+                localized(R.string.gp_sub_upgrade)
+
+            PlanAction.DOWNGRADE ->
+                localized(R.string.gp_sub_downgrade)
         }
+
+    private fun planChangeNote(
+        current: Subscription?,
+        currentPlan: Plan?,
+        targetPlan: Plan,
+        action: PlanAction?
+    ): String? = when (action) {
+
+        PlanAction.UPGRADE ->
+            upgradeAmount(
+                current,
+                currentPlan,
+                targetPlan
+            )?.let { amount ->
+
+                if (currentPlan?.requiresPayment == true) {
+                    localized(
+                        R.string.gp_sub_upgrade_paid_note,
+                        amount.toMoneyLabel(targetPlan.currency),
+                        current?.currentPeriodEnd.toDateLabel()
+                    )
+                } else {
+                    localized(
+                        R.string.gp_sub_upgrade_free_note,
+                        amount.toMoneyLabel(targetPlan.currency)
+                    )
+                }
+            }
+
+        PlanAction.DOWNGRADE ->
+            localized(
+                R.string.gp_sub_downgrade_note,
+                current?.currentPeriodEnd.toDateLabel()
+            )
+
+        else ->
+            if (targetPlan.id == current?.scheduledPlanId) {
+                localized(R.string.gp_sub_change_programmed)
+            } else {
+                null
+            }
+    }
+
+    private fun BigDecimal.toMoneyLabel(
+        currency: String
+    ): String {
+        val symbol =
+            if (currency == "PEN") "S/" else currency
+
+        val amount =
+            setScale(2, RoundingMode.HALF_UP).toPlainString()
+
+        return "$symbol $amount"
+    }
+
+    private fun String?.toDateLabel(): String {
+        val value = this ?: return localized(
+            R.string.gp_sub_period_end_fallback
+        )
+
+        return runCatching {
+            DateTimeFormatter
+                .ofLocalizedDate(FormatStyle.MEDIUM)
+                .withZone(ZoneId.systemDefault())
+                .format(Instant.parse(value))
+        }.getOrElse {
+            localized(R.string.gp_sub_period_end_fallback)
+        }
+    }
 
     private fun Plan.toPriceLabel(): String {
         if (!requiresPayment) return localized(R.string.gp_sub_free)

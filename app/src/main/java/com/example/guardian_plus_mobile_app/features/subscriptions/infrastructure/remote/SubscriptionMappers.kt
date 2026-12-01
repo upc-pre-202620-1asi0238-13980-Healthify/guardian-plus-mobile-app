@@ -16,7 +16,8 @@ fun SubscriptionDto.toDomain() = Subscription(
     status = status,
     currentPeriodStart = currentPeriodStart,
     currentPeriodEnd = currentPeriodEnd,
-    cancelAtPeriodEnd = cancelAtPeriodEnd
+    cancelAtPeriodEnd = cancelAtPeriodEnd,
+    scheduledPlanId = scheduledPlanId
 )
 
 fun EntitlementDto.toDomain() = Entitlement(

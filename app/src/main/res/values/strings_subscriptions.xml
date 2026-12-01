@@ -75,4 +75,18 @@
     <string name="gp_sub_confirm_free_plan">¿Deseas seleccionar el plan %1$s?</string>
     <string name="gp_sub_confirm_renewal">Realizarás un nuevo pago para extender el periodo de tu suscripción. La renovación se confirmará después de verificar el pago.</string>
     <string name="gp_sub_confirm_cancellation">Tu suscripción se cancelará al finalizar el periodo actual. Hasta entonces conservarás sus beneficios.</string>
+    <string name="gp_sub_upgrade">Mejorar plan</string>
+    <string name="gp_sub_downgrade">Cambiar al vencer</string>
+    <string name="gp_sub_keep_current">Mantener mi plan actual</string>
+    <string name="gp_sub_upgrade_paid_note">Pago estimado hoy: %1$s, correspondiente a la diferencia hasta el %2$s.</string>
+    <string name="gp_sub_upgrade_free_note">Pago estimado hoy: %1$s. Tu nuevo periodo comienza hoy.</string>
+    <string name="gp_sub_downgrade_note">Se aplica el %1$s. Hasta entonces conservas los beneficios contratados.</string>
+    <string name="gp_sub_change_programmed">Cambio programado</string>
+    <string name="gp_sub_scheduled_change_notice">Tu plan cambiará a %1$s el %2$s.</string>
+    <string name="gp_sub_downgrade_scheduled">Conservarás %1$s hasta el %2$s y después pasarás a %3$s.</string>
+    <string name="gp_sub_keep_current_success">Mantendrás tu plan %1$s.</string>
+    <string name="gp_sub_period_end_fallback">fin del periodo</string>
+    <string name="gp_sub_confirm_upgrade">Vas a mejorar tu plan a %1$s. El importe definitivo aparecerá en el formulario de pago.</string>
+    <string name="gp_sub_confirm_downgrade">El cambio a %1$s se programará para el final del periodo actual. No se realizará un pago ahora.</string>
+    <string name="gp_sub_confirm_keep_current">¿Deseas cancelar el cambio programado y mantener tu plan actual?</string>
 </resources>
