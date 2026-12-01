@@ -1,23 +1,27 @@
 package com.example.guardian_plus_mobile_app.features.subscriptions.presentation.myplan
 
+import android.content.Context
+import com.example.guardian_plus_mobile_app.R
+import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.guardian_plus_mobile_app.features.auth.application.GetCurrentSessionUseCase
 import com.example.guardian_plus_mobile_app.features.subscriptions.application.EntitlementStore
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Entitlement
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PaymentInitiation
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PendingPaymentConfirmation
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Plan
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanAction
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Subscription
-import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.confirmsPayment
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.planActionFor
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.repositories.SubscriptionRepository
+import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.local.PendingPaymentStore
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.payments.StripeConfiguration
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.math.RoundingMode
-import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,13 +34,13 @@ class MyPlanViewModel @Inject constructor(
     private val subscriptionRepository: SubscriptionRepository,
     private val getCurrentSessionUseCase: GetCurrentSessionUseCase,
     private val stripeConfiguration: StripeConfiguration,
-    private val entitlementStore: EntitlementStore
+    private val entitlementStore: EntitlementStore,
+    private val pendingPaymentStore: PendingPaymentStore,
+    @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        MyPlanUiState(
-            isLoading = true
-        )
+        MyPlanUiState(isLoading = true)
     )
 
     val uiState: StateFlow<MyPlanUiState> =
@@ -47,388 +51,757 @@ class MyPlanViewModel @Inject constructor(
     private var plans: List<Plan> = emptyList()
     private var entitlements: List<Entitlement> = emptyList()
 
-    /** Plan and previous period end the platform must reflect once Stripe confirms the payment. */
-    private var pendingConfirmation: Pair<String, String?>? = null
+    private var pendingConfirmation:
+            PendingPaymentConfirmation? = null
+
+    private var paymentBaseline: Subscription? = null
+
+    private var operationRunning = false
+    private var sheetInFlight = false
 
     init {
         loadSubscription()
     }
 
     fun loadSubscription() {
-        val session = getCurrentSessionUseCase()
+        if (operationRunning || sheetInFlight) return
 
-        if (session == null) {
+        val owner = getCurrentSessionUseCase()
+            ?.userAccountId
+
+        if (owner == null) {
             _uiState.value = MyPlanUiState(
-                isLoading = false,
-                errorMessage = "No se encontró una sesión activa."
+                errorMessage = localized(R.string.gp_sub_session_unavailable)
             )
             return
         }
 
-        subscriberId = session.userAccountId
+        if (subscriberId != owner) {
+            subscriberId = owner
+            subscription = null
+            plans = emptyList()
+            entitlements = emptyList()
+            pendingConfirmation = null
+            paymentBaseline = null
+            _uiState.value = MyPlanUiState()
+        }
+
+        operationRunning = true
+
+        _uiState.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                actionError = null,
+                actionMessage = null
+            )
+        }
 
         viewModelScope.launch {
-            _uiState.value = MyPlanUiState(
-                isLoading = true
-            )
+            try {
+                requireOwner(owner)
 
-            refresh()
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(isLoading = false)
+                pendingConfirmation =
+                    pendingConfirmation
+                        ?: pendingPaymentStore.read(owner)
+
+                refresh()
+
+                if (!resolveConfirmation()) {
+                    if (pendingConfirmation != null) {
+                        showAwaitingConfirmation()
                     }
                 }
-                .onFailure { error ->
-                    _uiState.value = MyPlanUiState(
-                        isLoading = false,
-                        errorMessage =
-                            error.message
-                                ?: "No se pudo cargar la suscripción."
+
+                entitlementStore.refresh()
+
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = localized(R.string.gp_sub_load_error),
+                        isAwaitingConfirmation =
+                            pendingConfirmation != null
                     )
                 }
+            } finally {
+                operationRunning = false
+
+                _uiState.update {
+                    it.copy(isLoading = false)
+                }
+            }
         }
     }
 
     fun selectPlan(planId: String) {
+        if (!canMutate()) return
+
         val owner = subscriberId ?: return
-        val plan = plans.firstOrNull { it.id == planId } ?: return
-        val action = planActionFor(subscription, plan) ?: return
 
-        if (isBusy()) return
+        val plan = plans.firstOrNull {
+            it.id == planId
+        } ?: return
 
-        if (plan.requiresPayment && !stripeConfiguration.isConfigured) {
-            showError(STRIPE_NOT_CONFIGURED)
+        if (allowedAction(subscription, plan) == null) {
             return
         }
 
-        viewModelScope.launch {
-            startProcessing()
+        if (plan.requiresPayment && !paymentsConfigured()) {
+            showError(localized(R.string.gp_sub_payments_unavailable))
+            return
+        }
+
+        val previous = subscription
+
+        runAction {
+            refresh()
+
+            if (subscription != previous) {
+                showMessage(localized(R.string.gp_sub_state_changed))
+                return@runAction
+            }
+
+            val freshPlan = plans.firstOrNull {
+                it.id == planId
+            } ?: error("Plan unavailable")
+
+            val action = allowedAction(
+                subscription,
+                freshPlan
+            ) ?: error("Plan action unavailable")
+
+            requireOwner(owner)
 
             when (action) {
-                PlanAction.SUBSCRIBE ->
-                    subscriptionRepository
-                        .requestSubscription(owner, plan.id)
-                        .onSuccess { requested ->
-                            if (plan.requiresPayment) {
-                                startPayment(
-                                    payment = subscriptionRepository.initiateActivationPayment(requested.id),
-                                    planId = plan.id,
-                                    previousPeriodEnd = null
+                PlanAction.SUBSCRIBE -> {
+                    val requested =
+                        subscriptionRepository
+                            .requestSubscription(
+                                owner,
+                                freshPlan.id
+                            )
+                            .getOrThrow()
+
+                    requireOwner(owner)
+
+                    check(
+                        requested.subscriberId == owner &&
+                                requested.planId == freshPlan.id
+                    )
+
+                    if (
+                        freshPlan.requiresPayment &&
+                        requested.isPending
+                    ) {
+                        val payment =
+                            subscriptionRepository
+                                .initiateActivationPayment(
+                                    requested.id
                                 )
-                            } else {
-                                finishWithRefresh("Tu plan ahora es ${plan.name}.")
-                            }
-                        }
-                        .onFailure { showError(it.message ?: "No se pudo solicitar el plan.") }
+                                .getOrThrow()
+
+                        startPayment(
+                            payment = payment,
+                            target = requested,
+                            plan = freshPlan,
+                            previousPeriodEnd = null
+                        )
+                    } else {
+                        verifyPlanChange(
+                            requested.id,
+                            freshPlan
+                        )
+                    }
+                }
 
                 PlanAction.PAY_PENDING -> {
-                    val pending = subscription ?: return@launch
+                    val pending = subscription
+                        ?: error("Subscription unavailable")
+
+                    check(pending.subscriberId == owner)
+
+                    val payment =
+                        subscriptionRepository
+                            .initiateActivationPayment(
+                                pending.id
+                            )
+                            .getOrThrow()
 
                     startPayment(
-                        payment = subscriptionRepository.initiateActivationPayment(pending.id),
-                        planId = plan.id,
+                        payment = payment,
+                        target = pending,
+                        plan = freshPlan,
                         previousPeriodEnd = null
                     )
                 }
 
                 PlanAction.SWITCH_TO_FREE -> {
-                    val active = subscription ?: return@launch
+                    check(!freshPlan.requiresPayment)
 
-                    subscriptionRepository
-                        .changePlan(active.id, plan.id)
-                        .onSuccess { finishWithRefresh("Tu plan ahora es ${plan.name}.") }
-                        .onFailure { showError(it.message ?: "No se pudo cambiar el plan.") }
+                    val active = subscription
+                        ?: error("Subscription unavailable")
+
+                    check(active.subscriberId == owner)
+
+                    val changed =
+                        subscriptionRepository
+                            .changePlan(
+                                active.id,
+                                freshPlan.id
+                            )
+                            .getOrThrow()
+
+                    verifyPlanChange(
+                        changed.id,
+                        freshPlan
+                    )
                 }
             }
         }
     }
 
     fun renew() {
-        val active = subscription ?: return
-
-        if (!_uiState.value.canRenew || isBusy()) return
-
-        if (!stripeConfiguration.isConfigured) {
-            showError(STRIPE_NOT_CONFIGURED)
+        if (!canMutate() || !_uiState.value.canRenew) {
             return
         }
 
-        viewModelScope.launch {
-            startProcessing()
+        val previous = subscription ?: return
+
+        if (!paymentsConfigured()) {
+            showError(localized(R.string.gp_sub_payments_unavailable))
+            return
+        }
+
+        runAction {
+            refresh()
+
+            if (subscription != previous) {
+                showMessage(localized(R.string.gp_sub_state_changed))
+                return@runAction
+            }
+
+            val active = subscription
+                ?: error("Subscription unavailable")
+
+            val plan = plans.firstOrNull {
+                it.id == active.planId
+            } ?: error("Plan unavailable")
+
+            check(active.canRequestRenewal)
+            check(plan.requiresPayment)
+
+            val previousEnd =
+                active.currentPeriodEnd
+                    ?: error("Invalid billing period")
+
+            Instant.parse(previousEnd)
+
+            requireOwner(active.subscriberId)
+
+            val payment =
+                subscriptionRepository
+                    .initiateRenewalPayment(active.id)
+                    .getOrThrow()
 
             startPayment(
-                payment = subscriptionRepository.initiateRenewalPayment(active.id),
-                planId = active.planId,
-                previousPeriodEnd = active.currentPeriodEnd
+                payment = payment,
+                target = active,
+                plan = plan,
+                previousPeriodEnd = previousEnd
             )
         }
     }
 
-    /** The screen took the request and opened the PaymentSheet. */
     fun onPaymentSheetPresented() {
         _uiState.update {
             it.copy(paymentRequest = null)
         }
     }
 
-    fun onPaymentSheetResult(outcome: PaymentSheetOutcome) {
-        when (outcome) {
-            PaymentSheetOutcome.Completed ->
-                awaitConfirmation()
+    fun onPaymentSheetResult(
+        outcome: PaymentSheetOutcome
+    ) {
+        if (!sheetInFlight) return
 
-            PaymentSheetOutcome.Canceled ->
-                viewModelScope.launch {
-                    val expected = pendingConfirmation
+        sheetInFlight = false
 
+        _uiState.update {
+            it.copy(paymentRequest = null)
+        }
+
+        runAction {
+            when (outcome) {
+                PaymentSheetOutcome.Completed -> {
+                    awaitConfirmation()
+                }
+
+                PaymentSheetOutcome.Canceled -> {
                     refresh()
 
-                    // The sheet can close after a successful payment (e.g. 3DS finished in the background)
-                    if (
-                        expected != null &&
-                        subscription.confirmsPayment(expected.first, expected.second)
-                    ) {
-                        finish("Pago confirmado. Tu plan ${planName()} está activo.")
+                    if (resolveConfirmation()) {
+                        return@runAction
+                    }
+
+                    val expected = pendingConfirmation
+                    val before = paymentBaseline
+
+                    val unchanged =
+                        before != null &&
+                                (
+                                    subscription == before ||
+                                    (
+                                        expected?.isRenewal == false &&
+                                        before.isPending &&
+                                        subscription == null
+                                    )
+                                )
+
+                    if (expected != null && unchanged) {
+                        clearConfirmation()
+
+                        showMessage(
+                            localized(R.string.gp_sub_payment_cancelled)
+                        )
                     } else {
-                        finish("Pago cancelado. No se realizó ningún cobro.")
+                        awaitConfirmation()
                     }
                 }
 
-            is PaymentSheetOutcome.Failed ->
-                showError(outcome.message ?: "El pago no se pudo completar.")
+                is PaymentSheetOutcome.Failed -> {
+                    // A failure may occur before the platform
+                    // finishes processing the payment.
+                    // Do not automatically initiate another one.
+                    awaitConfirmation()
+                }
+            }
         }
     }
 
     fun requestCancellation() {
-        val subscriptionId =
-            subscription?.id ?: return
-
-        if (isBusy()) {
+        if (!canMutate() || !_uiState.value.canCancel) {
             return
         }
 
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isCancelling = true,
-                    actionMessage = null,
-                    actionError = null
-                )
+        val previous = subscription ?: return
+
+        runAction(cancelling = true) {
+            refresh()
+
+            if (subscription != previous) {
+                showMessage(localized(R.string.gp_sub_state_changed))
+                return@runAction
             }
 
-            subscriptionRepository
-                .requestCancellation(subscriptionId)
-                .onSuccess { cancelled ->
+            val current = subscription
+                ?: error("Subscription unavailable")
 
-                    refresh()
-                    entitlementStore.refresh()
+            requireOwner(current.subscriberId)
 
-                    _uiState.update {
-                        it.copy(
-                            isCancelling = false,
-                            actionMessage =
-                                when (
-                                    cancelled.status
-                                ) {
-                                    "CANCELLATION_SCHEDULED" ->
-                                        "La cancelación quedó programada para el final del periodo actual."
+            val cancelled =
+                subscriptionRepository
+                    .requestCancellation(current.id)
+                    .getOrThrow()
 
-                                    "CANCELLED" ->
-                                        "La suscripción fue cancelada correctamente."
+            refresh()
+            entitlementStore.refresh()
 
-                                    else ->
-                                        "La suscripción fue actualizada correctamente."
-                                }
-                        )
-                    }
-                }
-                .onFailure { error ->
+            val message = when {
+                cancelled.status == "CANCELLATION_SCHEDULED" ||
+                        cancelled.cancelAtPeriodEnd ->
+                    localized(R.string.gp_sub_cancellation_pending)
 
-                    _uiState.update {
-                        it.copy(
-                            isCancelling = false,
-                            actionError =
-                                error.message
-                                    ?: "No se pudo cancelar la suscripción."
-                        )
-                    }
-                }
+                cancelled.status == "CANCELLED" ->
+                    localized(R.string.gp_sub_cancellation_success)
+
+                else ->
+                    localized(R.string.gp_sub_subscription_updated)
+            }
+
+            showMessage(message)
         }
     }
 
     private suspend fun startPayment(
-        payment: Result<PaymentInitiation>,
-        planId: String,
+        payment: PaymentInitiation,
+        target: Subscription,
+        plan: Plan,
         previousPeriodEnd: String?
     ) {
-        payment
-            .onSuccess { initiation ->
-                pendingConfirmation = planId to previousPeriodEnd
+        requireOwner(target.subscriberId)
 
-                when {
-                    initiation.canPresentPaymentSheet ->
-                        _uiState.update {
-                            it.copy(
-                                paymentRequest =
-                                    PaymentSheetRequest(initiation.clientSecret!!)
-                            )
-                        }
+        check(target.planId == plan.id)
 
-                    // Already paid on a previous attempt: only the platform's confirmation is missing
-                    initiation.status == "CONFIRMED" ->
-                        awaitConfirmation()
+        check(
+            payment.canPresentPaymentSheet ||
+                    payment.requiresConfirmation
+        ) {
+            "Payment unavailable"
+        }
 
-                    else -> {
-                        pendingConfirmation = null
-                        showError("No se pudo iniciar el pago.")
-                    }
-                }
-            }
-            .onFailure {
-                refresh()
-                showError(it.message ?: "No se pudo iniciar el pago.")
-            }
-    }
+        val expected = PendingPaymentConfirmation(
+            subscriberId = target.subscriberId,
+            subscriptionId = target.id,
+            planId = plan.id,
+            previousPeriodEnd = previousPeriodEnd,
+            entitlementCodes = plan.entitlementCodes
+        )
 
-    /**
-     * Stripe only says the customer paid; the plan changes when the platform receives the webhook.
-     * Polls the subscription until it reflects the payment, for about 16 seconds.
-     */
-    private fun awaitConfirmation() {
-        val (planId, previousPeriodEnd) =
-            pendingConfirmation ?: return
+        // Persist confirmation before presenting Stripe.
+        pendingConfirmation = expected
 
-        viewModelScope.launch {
+        pendingPaymentStore.save(expected)
+
+        requireOwner(target.subscriberId)
+
+        paymentBaseline = target
+
+        _uiState.update {
+            it.copy(
+                isAwaitingConfirmation = true,
+                actionError = null
+            )
+        }
+
+        if (payment.canPresentPaymentSheet) {
+            sheetInFlight = true
+
             _uiState.update {
                 it.copy(
-                    isAwaitingConfirmation = true,
-                    actionMessage = "Confirmando tu pago...",
-                    actionError = null
+                    paymentRequest = PaymentSheetRequest(
+                        requireNotNull(payment.clientSecret)
+                    )
                 )
             }
-
-            repeat(CONFIRMATION_ATTEMPTS) { attempt ->
-                refresh()
-
-                if (subscription.confirmsPayment(planId, previousPeriodEnd)) {
-                    finish("Pago confirmado. Tu plan ${planName()} está activo.")
-                    return@launch
-                }
-
-                if (attempt < CONFIRMATION_ATTEMPTS - 1) {
-                    delay(CONFIRMATION_INTERVAL_MILLIS)
-                }
-            }
-
-            finish("Recibimos tu pago. Tu plan se activará en unos segundos; vuelve a abrir esta pantalla.")
+        } else {
+            awaitConfirmation()
         }
     }
 
-    private suspend fun refresh(): Result<Unit> {
+    private suspend fun awaitConfirmation() {
+        if (pendingConfirmation == null) {
+            showError(localized(R.string.gp_sub_operation_error))
+            return
+        }
+
+        showAwaitingConfirmation()
+
+        repeat(CONFIRMATION_ATTEMPTS) { attempt ->
+            try {
+                refresh()
+
+                if (resolveConfirmation()) {
+                    return
+                }
+
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Keep the pending payment until the platform
+                // can be reached again.
+            }
+
+            if (attempt < CONFIRMATION_ATTEMPTS - 1) {
+                delay(CONFIRMATION_INTERVAL_MILLIS)
+            }
+        }
+
+        // Keep the persisted record after polling times out.
+        showAwaitingConfirmation()
+    }
+
+    private suspend fun resolveConfirmation(): Boolean {
+        val expected =
+            pendingConfirmation ?: return false
+
+        requireOwner(expected.subscriberId)
+
+        if (!expected.matches(subscription, entitlements)) {
+            return false
+        }
+
+        clearConfirmation()
+
+        entitlementStore.refresh()
+
+        showMessage(
+            localized(R.string.gp_sub_payment_confirmed, planName())
+        )
+
+        return true
+    }
+
+    private suspend fun clearConfirmation() {
+        val expected = pendingConfirmation ?: return
+
+        pendingPaymentStore.clear(expected)
+
+        pendingConfirmation = null
+        paymentBaseline = null
+
+        _uiState.update {
+            it.copy(
+                isAwaitingConfirmation = false,
+                paymentRequest = null
+            )
+        }
+    }
+
+    private suspend fun verifyPlanChange(
+        expectedSubscriptionId: String,
+        plan: Plan
+    ) {
+        refresh()
+
+        val current = subscription
+            ?: error("Subscription not confirmed")
+
+        check(
+            current.id == expectedSubscriptionId &&
+                    current.planId == plan.id &&
+                    current.isActive
+        )
+
+        val codes = entitlements
+            .map { it.code }
+            .toSet()
+
+        check(codes.containsAll(plan.entitlementCodes))
+
+        entitlementStore.refresh()
+
+        showMessage(localized(R.string.gp_sub_plan_changed, plan.name))
+    }
+
+    private suspend fun refresh() {
         val owner = subscriberId
-            ?: return Result.failure(Exception("No se encontró una sesión activa."))
+            ?: error("Session unavailable")
+
+        requireOwner(owner)
 
         val loadedPlans =
-            subscriptionRepository.findPlans()
-                .getOrElse { return Result.failure(it) }
+            subscriptionRepository
+                .findPlans()
+                .getOrThrow()
 
         val current =
-            subscriptionRepository.findCurrentSubscription(owner)
-                .getOrElse { return Result.failure(it) }
+            subscriptionRepository
+                .findCurrentSubscription(owner)
+                .getOrThrow()
 
-        plans = loadedPlans
-        subscription = current
-        entitlements =
+        check(
+            current == null ||
+                    current.subscriberId == owner
+        )
+
+        val loadedEntitlements =
             if (current == null) {
                 emptyList()
             } else {
                 subscriptionRepository
                     .findEntitlements(owner)
-                    .getOrDefault(emptyList())
+                    .getOrThrow()
             }
 
-        render()
+        requireOwner(owner)
 
-        return Result.success(Unit)
+        plans = loadedPlans
+
+        subscription = current
+
+        entitlements = loadedEntitlements
+
+        render()
     }
 
     private fun render() {
         val current = subscription
-        val currentPlan = plans.firstOrNull { it.id == current?.planId }
+
+        val currentPlan = plans.firstOrNull {
+            it.id == current?.planId
+        }
 
         _uiState.update { state ->
             state.copy(
                 subscriptionId = current?.id,
-                planName = currentPlan?.name ?: "Guardian+",
+
+                planName =
+                    currentPlan?.name ?: "",
+
                 statusLabel =
                     current?.status?.toStatusLabel() ?: "",
+
                 description =
-                    "Protección y seguimiento para el círculo de cuidado",
-                benefits =
-                    entitlements.map { entitlement ->
-                        entitlement.name.ifBlank {
-                            entitlement.description
-                        }
-                    },
+                    localized(R.string.gp_sub_description),
+
+                benefits = entitlements.map {
+                    it.localizedName()
+                },
+
                 billingCycle =
-                    current?.inferBillingCycle() ?: "",
-                automaticRenewal =
-                    current?.isActive == true &&
-                            !current.cancelAtPeriodEnd,
+                    currentPlan?.billingCycle
+                        ?.toBillingCycleLabel() ?: "",
+
+                automaticRenewal = false,
+
                 hasSubscription = current != null,
-                plans =
-                    plans
-                        .filter { it.active }
-                        .map { plan ->
-                            PlanOptionUi(
-                                id = plan.id,
-                                name = plan.name,
-                                priceLabel = plan.toPriceLabel(),
-                                isCurrent = plan.id == current?.planId,
-                                actionLabel =
-                                    planActionFor(current, plan)
-                                        ?.toLabel(plan)
-                            )
-                        },
+
+                currentPeriodStart =
+                    current?.currentPeriodStart,
+
+                currentPeriodEnd =
+                    current?.currentPeriodEnd,
+
+                currentPriceLabel =
+                    currentPlan?.toPriceLabel() ?: "",
+
+                cancelAtPeriodEnd =
+                    current?.cancelAtPeriodEnd == true ||
+                            current?.status == "CANCELLATION_SCHEDULED",
+
+                isPendingPayment =
+                    current?.isPending == true,
+
+                plans = plans
+                    .filter { it.active }
+                    .sortedBy { it.price }
+                    .map { plan ->
+                        PlanOptionUi(
+                            id = plan.id,
+                            name = plan.name,
+                            priceLabel = plan.toPriceLabel(),
+                            isCurrent =
+                                plan.id == current?.planId,
+                            actionLabel =
+                                allowedAction(current, plan)
+                                    ?.toLabel(plan),
+                            entitlementCodes =
+                                plan.entitlementCodes,
+                            requiresPayment =
+                                plan.requiresPayment
+                        )
+                    },
+
                 canRenew =
                     current?.canRequestRenewal == true &&
                             currentPlan?.requiresPayment == true,
+
                 canCancel =
                     current?.isPending == true ||
-                            (current?.isActive == true && !current.cancelAtPeriodEnd)
+                            (
+                                current?.isActive == true &&
+                                !current.cancelAtPeriodEnd
+                            )
             )
         }
     }
 
-    private fun isBusy(): Boolean =
-        _uiState.value.let {
-            it.isLoading || it.isProcessing || it.isCancelling || it.isAwaitingConfirmation
+    private fun allowedAction(
+        current: Subscription?,
+        plan: Plan
+    ): PlanAction? {
+        // Match Flutter: while an activation is pending,
+        // another plan cannot be selected.
+        if (
+            current?.isPending == true &&
+            current.planId != plan.id
+        ) {
+            return null
         }
 
-    private fun startProcessing() {
+        return planActionFor(current, plan)
+    }
+
+    private fun canMutate(): Boolean =
+        !operationRunning &&
+                !sheetInFlight &&
+                pendingConfirmation == null &&
+                _uiState.value.canMutate
+
+    private fun runAction(
+        cancelling: Boolean = false,
+        operation: suspend () -> Unit
+    ) {
+        if (operationRunning) return
+
+        operationRunning = true
+
         _uiState.update {
             it.copy(
-                isProcessing = true,
+                isProcessing = !cancelling,
+                isCancelling = cancelling,
                 actionMessage = null,
+                actionError = null
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                operation()
+
+            } catch (error: CancellationException) {
+                throw error
+
+            } catch (_: Exception) {
+                if (pendingConfirmation != null) {
+                    showAwaitingConfirmation()
+                } else {
+                    // Read-only recovery; never retry a payment POST.
+                    try {
+                        refresh()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // Preserve the last available information.
+                    }
+
+                    showError(localized(R.string.gp_sub_operation_error))
+                }
+
+            } finally {
+                operationRunning = false
+
+                _uiState.update {
+                    it.copy(
+                        isProcessing = sheetInFlight,
+                        isCancelling = false,
+                        isAwaitingConfirmation =
+                            pendingConfirmation != null
+                    )
+                }
+            }
+        }
+    }
+
+    private fun requireOwner(owner: String) {
+        check(
+            subscriberId == owner &&
+                    getCurrentSessionUseCase()
+                        ?.userAccountId == owner
+        ) {
+            "Session changed"
+        }
+    }
+
+    private fun paymentsConfigured(): Boolean =
+        stripeConfiguration.isConfigured &&
+                stripeConfiguration.publishableKey
+                    .startsWith("pk_test_")
+
+    private fun showAwaitingConfirmation() {
+        _uiState.update {
+            it.copy(
+                isAwaitingConfirmation = true,
+                actionMessage = localized(R.string.gp_sub_awaiting_confirmation),
                 actionError = null
             )
         }
     }
 
-    private suspend fun finishWithRefresh(message: String) {
-        refresh()
-        finish(message)
-    }
-
-    private fun finish(message: String) {
-        pendingConfirmation = null
-        // A payment or a plan change may have unlocked (or locked) features in the rest of the app
-        entitlementStore.refresh()
-
+    private fun showMessage(message: String) {
         _uiState.update {
             it.copy(
-                isProcessing = false,
-                isAwaitingConfirmation = false,
-                paymentRequest = null,
                 actionMessage = message,
                 actionError = null
             )
@@ -436,13 +809,8 @@ class MyPlanViewModel @Inject constructor(
     }
 
     private fun showError(message: String) {
-        pendingConfirmation = null
-
         _uiState.update {
             it.copy(
-                isProcessing = false,
-                isAwaitingConfirmation = false,
-                paymentRequest = null,
                 actionMessage = null,
                 actionError = message
             )
@@ -450,93 +818,103 @@ class MyPlanViewModel @Inject constructor(
     }
 
     private fun planName(): String =
-        plans.firstOrNull { it.id == subscription?.planId }?.name ?: "Guardian+"
+        plans.firstOrNull {
+            it.id == subscription?.planId
+        }?.name ?: "Guardian+"
 
     private fun PlanAction.toLabel(plan: Plan): String =
         when (this) {
             PlanAction.SUBSCRIBE ->
-                if (plan.requiresPayment) "Suscribirme" else "Elegir plan gratuito"
+                if (plan.requiresPayment) {
+                    localized(R.string.gp_sub_subscribe)
+                } else {
+                    localized(R.string.gp_sub_choose_free)
+                }
 
             PlanAction.PAY_PENDING ->
-                "Completar pago"
+                localized(R.string.gp_sub_complete_payment)
 
             PlanAction.SWITCH_TO_FREE ->
-                "Cambiar a este plan"
+                localized(R.string.gp_sub_change_plan)
         }
 
     private fun Plan.toPriceLabel(): String {
-        if (!requiresPayment) return "Gratis"
+        if (!requiresPayment) return localized(R.string.gp_sub_free)
 
-        val symbol = if (currency == "PEN") "S/" else currency
-        val amount = price.setScale(2, RoundingMode.HALF_UP).toPlainString()
-        val period =
-            when (billingCycle) {
-                "MONTHLY" -> " / mes"
-                "ANNUAL" -> " / año"
-                else -> ""
-            }
+        val symbol =
+            if (currency == "PEN") "S/" else currency
+
+        val amount = price
+            .setScale(2, RoundingMode.HALF_UP)
+            .toPlainString()
+
+        val period = when (billingCycle) {
+            "MONTHLY" -> " " + localized(R.string.gp_sub_price_month)
+            "ANNUAL" -> " " + localized(R.string.gp_sub_price_year)
+            else -> ""
+        }
 
         return "$symbol $amount$period"
     }
 
+    private fun String.toBillingCycleLabel(): String =
+        when (this) {
+            "MONTHLY" -> localized(R.string.gp_sub_monthly)
+            "ANNUAL" -> localized(R.string.gp_sub_annual)
+            else -> "—"
+        }
+
     private fun String.toStatusLabel(): String =
         when (this) {
-            "ACTIVE" ->
-                "Activo"
-
+            "ACTIVE" -> localized(R.string.gp_sub_active)
             "CANCELLATION_SCHEDULED" ->
-                "Cancelación programada"
-
-            "PENDING" ->
-                "Pendiente"
-
-            "CANCELLED" ->
-                "Cancelado"
-
-            "EXPIRED" ->
-                "Expirado"
-
-            else ->
-                this
+                localized(R.string.gp_sub_cancellation_scheduled)
+            "PENDING" -> localized(R.string.gp_sub_pending)
+            "CANCELLED" -> localized(R.string.gp_sub_cancelled)
+            "EXPIRED" -> localized(R.string.gp_sub_expired)
+            else -> localized(R.string.gp_sub_unavailable)
         }
 
-    private fun Subscription.inferBillingCycle(): String {
-        val start = currentPeriodStart
-        val end = currentPeriodEnd
+    private fun localized(
+        resourceId: Int,
+        vararg args: Any
+    ): String =
+        appContext.getString(resourceId, *args)
 
-        if (
-            start.isNullOrBlank() ||
-            end.isNullOrBlank()
-        ) {
-            return "—"
+    private fun Entitlement.localizedName(): String =
+        when (code) {
+            "EMERGENCY_ALERTS" ->
+                localized(R.string.gp_sub_emergency_alerts)
+            "BASIC_REMINDERS" ->
+                localized(R.string.gp_sub_basic_reminders)
+            "REAL_TIME_LOCATION" ->
+                localized(R.string.gp_sub_real_time_location)
+            "HEALTH_MONITORING" ->
+                localized(R.string.gp_sub_health_monitoring)
+            "GEOFENCING" ->
+                localized(R.string.gp_sub_geofencing)
+            "FALL_DETECTION" ->
+                localized(R.string.gp_sub_fall_detection)
+            "VITAL_SIGNS_HISTORY" ->
+                localized(R.string.gp_sub_vital_signs_history)
+            "LOCATION_HISTORY" ->
+                localized(R.string.gp_sub_location_history)
+            "TREATMENT_ADHERENCE" ->
+                localized(R.string.gp_sub_treatment_adherence)
+            "SLEEP_ACTIVITY_MONITORING" ->
+                localized(R.string.gp_sub_sleep_activity_monitoring)
+            else -> name.ifBlank { description }
         }
-
-        return runCatching {
-
-            val days =
-                Duration.between(
-                    Instant.parse(start),
-                    Instant.parse(end)
-                ).toDays()
-
-            when {
-                days in 27..32 ->
-                    "Mensual"
-
-                days in 360..370 ->
-                    "Anual"
-
-                else ->
-                    "—"
-            }
-
-        }.getOrDefault("—")
-    }
 
     private companion object {
         const val CONFIRMATION_ATTEMPTS = 8
+
         const val CONFIRMATION_INTERVAL_MILLIS = 2_000L
-        const val STRIPE_NOT_CONFIGURED =
-            "Los pagos no están configurados en esta app (falta stripe.publishable.key en local.properties)."
+
+
+
+
+
+
     }
 }

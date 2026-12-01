@@ -19,25 +19,51 @@ data class MyPlanUiState(
     val paymentRequest: PaymentSheetRequest? = null,
     val actionMessage: String? = null,
     val actionError: String? = null,
-    val errorMessage: String? = null
-)
+    val errorMessage: String? = null,
+
+    // Additional subscription details.
+    val currentPeriodStart: String? = null,
+    val currentPeriodEnd: String? = null,
+    val currentPriceLabel: String = "",
+    val cancelAtPeriodEnd: Boolean = false,
+    val isPendingPayment: Boolean = false
+) {
+    val isBusy: Boolean
+        get() = isLoading ||
+                isCancelling ||
+                isProcessing
+
+    val canMutate: Boolean
+        get() = !isBusy &&
+                !isAwaitingConfirmation &&
+                errorMessage == null
+
+    val canRefresh: Boolean
+        get() = !isBusy && paymentRequest == null
+}
 
 data class PlanOptionUi(
     val id: String,
     val name: String,
     val priceLabel: String,
     val isCurrent: Boolean,
-    /** Button text, or null when this plan cannot be chosen right now. */
-    val actionLabel: String?
+    val actionLabel: String?,
+
+    // Benefits obtained from the backend catalog.
+    val entitlementCodes: Set<String> = emptySet(),
+    val requiresPayment: Boolean = false
 )
 
-/** Asks the screen to open the Stripe PaymentSheet for this PaymentIntent. */
 data class PaymentSheetRequest(
     val clientSecret: String
 )
 
 sealed interface PaymentSheetOutcome {
     data object Completed : PaymentSheetOutcome
+
     data object Canceled : PaymentSheetOutcome
-    data class Failed(val message: String?) : PaymentSheetOutcome
+
+    data class Failed(
+        val message: String?
+    ) : PaymentSheetOutcome
 }
