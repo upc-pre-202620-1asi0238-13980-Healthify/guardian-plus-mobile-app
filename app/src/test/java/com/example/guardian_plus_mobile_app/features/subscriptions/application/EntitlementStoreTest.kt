@@ -29,7 +29,10 @@ class EntitlementStoreTest {
         override suspend fun requestSubscription(subscriberId: String, planId: String): Result<Subscription> = error("unused")
         override suspend fun initiateActivationPayment(subscriptionId: String): Result<PaymentInitiation> = error("unused")
         override suspend fun initiateRenewalPayment(subscriptionId: String): Result<PaymentInitiation> = error("unused")
+        override suspend fun initiatePlanChangePayment(subscriptionId: String, newPlanId: String): Result<PaymentInitiation> =
+            error("unused")
         override suspend fun changePlan(subscriptionId: String, newPlanId: String): Result<Subscription> = error("unused")
+        override suspend fun cancelScheduledPlanChange(subscriptionId: String): Result<Subscription> = error("unused")
         override suspend fun requestCancellation(subscriptionId: String): Result<Subscription> = error("unused")
     }
 

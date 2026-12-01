@@ -3,11 +3,13 @@ package com.example.guardian_plus_mobile_app.features.subscriptions.infrastructu
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.ChangeSubscriptionPlanDto
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.EntitlementSetDto
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.PaymentInitiationDto
+import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.PlanChangePaymentDto
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.PlanDto
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.RequestSubscriptionDto
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.SubscriptionDto
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
@@ -43,6 +45,19 @@ interface SubscriptionService {
         @Path("subscriptionId") subscriptionId: String
     ): Response<PaymentInitiationDto>
 
+    /** Pays the difference to move to a more expensive plan right away. */
+    @POST("subscriptions/{subscriptionId}/plan-change/payment")
+    suspend fun initiatePlanChangePayment(
+        @Path("subscriptionId") subscriptionId: String,
+        @Body body: PlanChangePaymentDto
+    ): Response<PaymentInitiationDto>
+
+    @DELETE("subscriptions/{subscriptionId}/scheduled-plan-change")
+    suspend fun cancelScheduledPlanChange(
+        @Path("subscriptionId") subscriptionId: String
+    ): Response<SubscriptionDto>
+
+    /** Schedules a cheaper plan for the end of the current period. */
     @PATCH("subscriptions/{subscriptionId}/plan")
     suspend fun changePlan(
         @Path("subscriptionId") subscriptionId: String,

@@ -11,12 +11,16 @@ import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Subscription
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.confirmsPayment
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.planActionFor
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.upgradeAmount
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.repositories.SubscriptionRepository
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.payments.StripeConfiguration
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,11 +96,12 @@ class MyPlanViewModel @Inject constructor(
     fun selectPlan(planId: String) {
         val owner = subscriberId ?: return
         val plan = plans.firstOrNull { it.id == planId } ?: return
-        val action = planActionFor(subscription, plan) ?: return
+        val action = planActionFor(subscription, plan, currentPlan()) ?: return
 
         if (isBusy()) return
 
-        if (plan.requiresPayment && !stripeConfiguration.isConfigured) {
+        // A downgrade is only scheduled, so it charges nothing
+        if (plan.requiresPayment && action != PlanAction.DOWNGRADE && !stripeConfiguration.isConfigured) {
             showError(STRIPE_NOT_CONFIGURED)
             return
         }
@@ -131,15 +136,48 @@ class MyPlanViewModel @Inject constructor(
                     )
                 }
 
-                PlanAction.SWITCH_TO_FREE -> {
+                PlanAction.UPGRADE -> {
                     val active = subscription ?: return@launch
+
+                    // Confirmed once the platform shows the subscription on the new plan
+                    startPayment(
+                        payment = subscriptionRepository.initiatePlanChangePayment(active.id, plan.id),
+                        planId = plan.id,
+                        previousPeriodEnd = null
+                    )
+                }
+
+                PlanAction.DOWNGRADE -> {
+                    val active = subscription ?: return@launch
+                    val keptPlan = planName()
 
                     subscriptionRepository
                         .changePlan(active.id, plan.id)
-                        .onSuccess { finishWithRefresh("Tu plan ahora es ${plan.name}.") }
-                        .onFailure { showError(it.message ?: "No se pudo cambiar el plan.") }
+                        .onSuccess {
+                            finishWithRefresh(
+                                "Listo: seguirás con $keptPlan hasta el ${active.currentPeriodEnd.toDateLabel()} " +
+                                    "y luego pasarás a ${plan.name}."
+                            )
+                        }
+                        .onFailure { showError(it.message ?: "No se pudo programar el cambio de plan.") }
                 }
             }
+        }
+    }
+
+    /** Drops the scheduled downgrade, so the current plan continues. */
+    fun keepCurrentPlan() {
+        val active = subscription ?: return
+
+        if (!active.hasScheduledPlanChange || isBusy()) return
+
+        viewModelScope.launch {
+            startProcessing()
+
+            subscriptionRepository
+                .cancelScheduledPlanChange(active.id)
+                .onSuccess { finishWithRefresh("Mantendrás tu plan ${planName()}.") }
+                .onFailure { showError(it.message ?: "No se pudo mantener tu plan actual.") }
         }
     }
 
@@ -351,9 +389,12 @@ class MyPlanViewModel @Inject constructor(
         return Result.success(Unit)
     }
 
+    private fun currentPlan(): Plan? = plans.firstOrNull { it.id == subscription?.planId }
+
     private fun render() {
         val current = subscription
-        val currentPlan = plans.firstOrNull { it.id == current?.planId }
+        val currentPlan = currentPlan()
+        val scheduledPlan = plans.firstOrNull { it.id == current?.scheduledPlanId }
 
         _uiState.update { state ->
             state.copy(
@@ -379,14 +420,35 @@ class MyPlanViewModel @Inject constructor(
                     plans
                         .filter { it.active }
                         .map { plan ->
+                            val action = planActionFor(current, plan, currentPlan)
+
                             PlanOptionUi(
                                 id = plan.id,
                                 name = plan.name,
                                 priceLabel = plan.toPriceLabel(),
                                 isCurrent = plan.id == current?.planId,
-                                actionLabel =
-                                    planActionFor(current, plan)
-                                        ?.toLabel(plan)
+                                actionLabel = action?.toLabel(plan),
+                                note =
+                                    when (action) {
+                                        PlanAction.UPGRADE ->
+                                            upgradeAmount(current, currentPlan, plan)?.let { amount ->
+                                                if (currentPlan?.requiresPayment == true) {
+                                                    "Pagas hoy ${amount.toMoneyLabel(plan.currency)}: la diferencia " +
+                                                        "hasta el ${current?.currentPeriodEnd.toDateLabel()}, " +
+                                                        "cuando renuevas como siempre."
+                                                } else {
+                                                    "Pagas hoy ${amount.toMoneyLabel(plan.currency)} y tu nuevo " +
+                                                        "periodo empieza hoy."
+                                                }
+                                            }
+
+                                        PlanAction.DOWNGRADE ->
+                                            "Se aplica el ${current?.currentPeriodEnd.toDateLabel()}; hasta " +
+                                                "entonces mantienes lo que ya pagaste."
+
+                                        else ->
+                                            if (plan.id == current?.scheduledPlanId) "Cambio programado" else null
+                                    }
                             )
                         },
                 canRenew =
@@ -394,7 +456,12 @@ class MyPlanViewModel @Inject constructor(
                             currentPlan?.requiresPayment == true,
                 canCancel =
                     current?.isPending == true ||
-                            (current?.isActive == true && !current.cancelAtPeriodEnd)
+                            (current?.isActive == true && !current.cancelAtPeriodEnd),
+                scheduledChangeNotice =
+                    scheduledPlan?.let {
+                        "Tu plan cambiará a ${it.name} el ${current?.currentPeriodEnd.toDateLabel()}."
+                    },
+                canKeepCurrentPlan = current?.hasScheduledPlanChange == true
             )
         }
     }
@@ -460,9 +527,22 @@ class MyPlanViewModel @Inject constructor(
             PlanAction.PAY_PENDING ->
                 "Completar pago"
 
-            PlanAction.SWITCH_TO_FREE ->
-                "Cambiar a este plan"
+            PlanAction.UPGRADE ->
+                "Mejorar"
+
+            PlanAction.DOWNGRADE ->
+                "Cambiar al vencer"
         }
+
+    private fun BigDecimal.toMoneyLabel(currency: String): String =
+        "${if (currency == "PEN") "S/" else currency} ${setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+
+    private fun String?.toDateLabel(): String =
+        this?.let {
+            runCatching {
+                DATE_FORMAT.format(Instant.parse(it).atZone(ZoneId.systemDefault()))
+            }.getOrNull()
+        } ?: "fin del periodo"
 
     private fun Plan.toPriceLabel(): String {
         if (!requiresPayment) return "Gratis"
@@ -534,6 +614,7 @@ class MyPlanViewModel @Inject constructor(
     }
 
     private companion object {
+        val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
         const val CONFIRMATION_ATTEMPTS = 8
         const val CONFIRMATION_INTERVAL_MILLIS = 2_000L
         const val STRIPE_NOT_CONFIGURED =

@@ -9,7 +9,8 @@ data class SubscriptionDto(
     val status: String,
     val currentPeriodStart: String?,
     val currentPeriodEnd: String?,
-    val cancelAtPeriodEnd: Boolean
+    val cancelAtPeriodEnd: Boolean,
+    val scheduledPlanId: String? = null
 )
 
 data class EntitlementDto(
@@ -48,5 +49,9 @@ data class RequestSubscriptionDto(
 )
 
 data class ChangeSubscriptionPlanDto(
+    val newPlanId: String
+)
+
+data class PlanChangePaymentDto(
     val newPlanId: String
 )

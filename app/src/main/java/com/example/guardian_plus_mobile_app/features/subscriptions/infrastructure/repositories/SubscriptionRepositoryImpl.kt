@@ -7,6 +7,7 @@ import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.Subscription
 import com.example.guardian_plus_mobile_app.features.subscriptions.domain.repositories.SubscriptionRepository
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.ChangeSubscriptionPlanDto
+import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.PlanChangePaymentDto
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.dto.RequestSubscriptionDto
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.services.SubscriptionService
 import com.example.guardian_plus_mobile_app.features.subscriptions.infrastructure.remote.toDomain
@@ -102,6 +103,32 @@ class SubscriptionRepositoryImpl @Inject constructor(
                     subscriptionId,
                     ChangeSubscriptionPlanDto(newPlanId)
                 )
+            }
+        ) {
+            it.toDomain()
+        }
+
+    override suspend fun initiatePlanChangePayment(
+        subscriptionId: String,
+        newPlanId: String
+    ): Result<PaymentInitiation> =
+        apiCall(
+            request = {
+                service.initiatePlanChangePayment(
+                    subscriptionId,
+                    PlanChangePaymentDto(newPlanId)
+                )
+            }
+        ) {
+            it.toDomain()
+        }
+
+    override suspend fun cancelScheduledPlanChange(
+        subscriptionId: String
+    ): Result<Subscription> =
+        apiCall(
+            request = {
+                service.cancelScheduledPlanChange(subscriptionId)
             }
         ) {
             it.toDomain()

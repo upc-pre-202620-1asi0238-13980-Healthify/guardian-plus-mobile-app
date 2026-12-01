@@ -98,7 +98,8 @@ fun MyPlanScreen(
         onManageSubscriptionClick = onManageSubscriptionClick,
         onCancelSubscriptionClick = viewModel::requestCancellation,
         onSelectPlan = viewModel::selectPlan,
-        onRenewClick = viewModel::renew
+        onRenewClick = viewModel::renew,
+        onKeepCurrentPlanClick = viewModel::keepCurrentPlan
     )
 }
 
@@ -111,7 +112,8 @@ private fun MyPlanContent(
     onManageSubscriptionClick: () -> Unit,
     onCancelSubscriptionClick: () -> Unit,
     onSelectPlan: (String) -> Unit,
-    onRenewClick: () -> Unit
+    onRenewClick: () -> Unit,
+    onKeepCurrentPlanClick: () -> Unit = {}
 ) {
     val isBusy =
         uiState.isProcessing ||
@@ -206,6 +208,35 @@ private fun MyPlanContent(
                         Column(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+
+                            // A downgrade waits for the end of the period already paid, and can be undone until then
+                            uiState.scheduledChangeNotice?.let { notice ->
+                                InformationCard(
+                                    text = notice
+                                )
+
+                                if (uiState.canKeepCurrentPlan) {
+                                    OutlinedButton(
+                                        onClick = onKeepCurrentPlanClick,
+                                        enabled = !isBusy,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    ) {
+                                        Text(
+                                            text = "Mantener mi plan actual",
+                                            color = MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
 
                             if (uiState.canRenew) {
                                 Button(
@@ -390,6 +421,16 @@ private fun PlanOptionCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                plan.note?.let { note ->
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             plan.actionLabel?.let { label ->
