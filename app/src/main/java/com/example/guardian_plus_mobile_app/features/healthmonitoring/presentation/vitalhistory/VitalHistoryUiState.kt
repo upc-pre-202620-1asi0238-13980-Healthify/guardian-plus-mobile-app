@@ -65,15 +65,25 @@ data class VitalHistoryUiState(
         }
     }
 
-    // Diastolic readings are shown inside their systolic row ("122/80"), never alone
+    // Diastolic readings are shown inside their systolic row ("122/80"), never alone. Walked newest first, so
+    // only the readings up to the last few shown are judged
     val recentReadings: List<VitalSignReading>
         get() = periodReadings
+            .asReversed()
+            .asSequence()
             .filter { it.type != VitalSignType.BP_DIA && filter.includes(it.type) && filter.includesState(isWithinRange(it)) }
-            .takeLast(RECENT_COUNT)
-            .reversed()
+            .take(RECENT_COUNT)
+            .toList()
 
-    fun diastolicFor(systolic: VitalSignReading): VitalSignReading? =
-        readings.firstOrNull { it.type == VitalSignType.BP_DIA && it.measuredAt == systolic.measuredAt }
+    fun diastolicFor(systolic: VitalSignReading): VitalSignReading? = diastolicByTime[systolic.measuredAt]
+
+    // Indexed once per state: scanning every reading for each systolic row made the history quadratic
+    private val diastolicByTime by lazy {
+        readings.asSequence()
+            .filter { it.type == VitalSignType.BP_DIA }
+            .distinctBy { it.measuredAt }
+            .associateBy { it.measuredAt }
+    }
 
     // Without a known range there is nothing to warn about
     fun isWithinRange(reading: VitalSignReading): Boolean {
