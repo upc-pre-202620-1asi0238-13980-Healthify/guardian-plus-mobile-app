@@ -369,10 +369,6 @@
     <string name="specialty_cardiology">cardiología</string>
     <string name="specialty_pulmonology">neumología</string>
     <string name="specialty_general_medicine">medicina general</string>
-    <string name="weekly_generated_automatic">Generado automáticamente el %1$s</string>
-    <string name="weekly_generated_on_demand">Generado a pedido el %1$s</string>
-    <string name="weekly_story_automatic">US24 · Síntesis semanal automatizada</string>
-    <string name="weekly_story_on_demand">US24 · Síntesis semanal a pedido</string>
     <!-- Health monitoring: search and filter -->
     <string name="health_filter_title">Buscar y filtrar</string>
     <string name="health_filter_subtitle">Selecciona uno o más criterios</string>

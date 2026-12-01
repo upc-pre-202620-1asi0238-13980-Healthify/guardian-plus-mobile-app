@@ -45,7 +45,6 @@ import com.example.guardian_plus_mobile_app.features.healthmonitoring.domain.Sta
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.domain.VitalSignType
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.common.title
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.healthreport.SummaryRow
-import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.healthreport.generatedAtText
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.healthreport.periodText
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.healthreport.previewHealthReport
 import com.example.guardian_plus_mobile_app.features.healthmonitoring.presentation.vitalhistory.WeeklyReport
@@ -113,12 +112,6 @@ fun WeeklyReportContent(
         if (weeklyReport.recurrentParameters.isNotEmpty()) {
             RecurrentNotice(rows = weeklyReport.recurrentParameters, modifier = Modifier.padding(top = 8.dp))
         }
-
-        Footer(
-            generatedAt = report.generatedAtText(),
-            automatic = report.reportType == HealthReportType.WEEKLY_AUTOMATIC,
-            modifier = Modifier.padding(top = 12.dp)
-        )
     }
 }
 
@@ -267,25 +260,6 @@ private fun RecurrentNotice(modifier: Modifier = Modifier, rows: List<SummaryRow
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun Footer(modifier: Modifier = Modifier, generatedAt: String, automatic: Boolean) {
-    Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = stringResource(if (automatic) R.string.weekly_generated_automatic else R.string.weekly_generated_on_demand, generatedAt),
-            style = MaterialTheme.typography.dataLabel,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Text(
-            text = stringResource(if (automatic) R.string.weekly_story_automatic else R.string.weekly_story_on_demand),
-            style = MaterialTheme.typography.dataLabel,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp)
-        )
     }
 }
 
