@@ -30,9 +30,21 @@ interface SubscriptionRepository {
         subscriptionId: String
     ): Result<PaymentInitiation>
 
+    /** Pays the difference to move to a more expensive plan; the plan changes once the payment is confirmed. */
+    suspend fun initiatePlanChangePayment(
+        subscriptionId: String,
+        newPlanId: String
+    ): Result<PaymentInitiation>
+
+    /** Schedules a cheaper plan for the end of the current period. */
     suspend fun changePlan(
         subscriptionId: String,
         newPlanId: String
+    ): Result<Subscription>
+
+    /** Keeps the current plan instead of the scheduled downgrade. */
+    suspend fun cancelScheduledPlanChange(
+        subscriptionId: String
     ): Result<Subscription>
 
     suspend fun requestCancellation(

@@ -12,6 +12,9 @@ data class MyPlanUiState(
     val plans: List<PlanOptionUi> = emptyList(),
     val canRenew: Boolean = false,
     val canCancel: Boolean = false,
+    /** "Tu plan cambiará a ... el ...", while a downgrade waits for the end of the period. */
+    val scheduledChangeNotice: String? = null,
+    val canKeepCurrentPlan: Boolean = false,
     val isLoading: Boolean = false,
     val isCancelling: Boolean = false,
     val isProcessing: Boolean = false,
@@ -28,7 +31,9 @@ data class PlanOptionUi(
     val priceLabel: String,
     val isCurrent: Boolean,
     /** Button text, or null when this plan cannot be chosen right now. */
-    val actionLabel: String?
+    val actionLabel: String?,
+    /** What choosing it means: what is paid today, or when the change applies. */
+    val note: String? = null
 )
 
 /** Asks the screen to open the Stripe PaymentSheet for this PaymentIntent. */
