@@ -1,5 +1,7 @@
 package com.example.guardian_plus_mobile_app.features.subscriptions.presentation.myplan
 
+import com.example.guardian_plus_mobile_app.features.subscriptions.domain.model.PlanAction
+
 data class MyPlanUiState(
     val subscriptionId: String? = null,
     val planName: String = "",
@@ -12,9 +14,6 @@ data class MyPlanUiState(
     val plans: List<PlanOptionUi> = emptyList(),
     val canRenew: Boolean = false,
     val canCancel: Boolean = false,
-    /** "Tu plan cambiará a ... el ...", while a downgrade waits for the end of the period. */
-    val scheduledChangeNotice: String? = null,
-    val canKeepCurrentPlan: Boolean = false,
     val isLoading: Boolean = false,
     val isCancelling: Boolean = false,
     val isProcessing: Boolean = false,
@@ -22,27 +21,55 @@ data class MyPlanUiState(
     val paymentRequest: PaymentSheetRequest? = null,
     val actionMessage: String? = null,
     val actionError: String? = null,
-    val errorMessage: String? = null
-)
+    val errorMessage: String? = null,
+
+    // Additional subscription details.
+    val currentPeriodStart: String? = null,
+    val currentPeriodEnd: String? = null,
+    val currentPriceLabel: String = "",
+    val cancelAtPeriodEnd: Boolean = false,
+    val isPendingPayment: Boolean = false,
+    val scheduledChangeNotice: String? = null,
+    val canKeepCurrentPlan: Boolean = false
+) {
+    val isBusy: Boolean
+        get() = isLoading ||
+                isCancelling ||
+                isProcessing
+
+    val canMutate: Boolean
+        get() = !isBusy &&
+                !isAwaitingConfirmation &&
+                errorMessage == null
+
+    val canRefresh: Boolean
+        get() = !isBusy && paymentRequest == null
+}
 
 data class PlanOptionUi(
     val id: String,
     val name: String,
     val priceLabel: String,
     val isCurrent: Boolean,
-    /** Button text, or null when this plan cannot be chosen right now. */
     val actionLabel: String?,
-    /** What choosing it means: what is paid today, or when the change applies. */
-    val note: String? = null
+
+    // Benefits obtained from the backend catalog.
+    val entitlementCodes: Set<String> = emptySet(),
+    val requiresPayment: Boolean = false,
+    val note: String? = null,
+    val action: PlanAction? = null
 )
 
-/** Asks the screen to open the Stripe PaymentSheet for this PaymentIntent. */
 data class PaymentSheetRequest(
     val clientSecret: String
 )
 
 sealed interface PaymentSheetOutcome {
     data object Completed : PaymentSheetOutcome
+
     data object Canceled : PaymentSheetOutcome
-    data class Failed(val message: String?) : PaymentSheetOutcome
+
+    data class Failed(
+        val message: String?
+    ) : PaymentSheetOutcome
 }
